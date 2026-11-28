@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloomdeep — a voxel sandbox where the blocks grow</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #04060c;
+    color: #dff4ff;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+  #stage {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #game {
+    width: min(100vw, 177.78vh);
+    height: min(100vh, 56.25vw);
+    display: block;
+    background: #04060c;
+    cursor: crosshair;
+    touch-action: none;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="game" width="1280" height="720" aria-label="Bloomdeep: dig through living blocks, plant Spores, harvest glowing Blooms for lantern light and collect six Heart-Gems before the dark wins"></canvas>
+</div>
+<script>
+  // Surface any boot error into the DOM, so a broken build is visible without devtools.
+  window.addEventListener('error', function (event) {
+    document.body.dataset.error = String((event && event.message) || 'error');
+  });
+  window.addEventListener('unhandledrejection', function (event) {
+    document.body.dataset.error = String((event && event.reason) || 'rejection');
+  });
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
