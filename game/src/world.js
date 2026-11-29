@@ -1,9 +1,9 @@
 // The world: a seeded 96 x 64 tile grid of Soil, Stone, Deepstone and the living blocks, with
 // winding caves, Root veins, embedded Spores, Crystal pockets and six guarded Heart-Gems in the
-// deep. This file owns the grid and its generation; it never draws or moves anything.
+// deep. This file owns the grid and its generation; it never draws, moves or grows anything.
 
 import {
-  AIR, BLOOM, CRYSTAL, DEEPSTONE, GEM, GEMS, ROOT, SOIL, SPORE, STONE, WORLD,
+  AIR, BLOOM, CRYSTAL, DEEPSTONE, GEM, GEMS, GROWTH, ROOT, SOIL, SPORE, STONE, WORLD,
 } from './config.js';
 import { chance, randInt } from './random.js';
 
@@ -17,7 +17,7 @@ export function createWorld(random) {
     grid: new Uint8Array(width * height),
     /** Where each Heart-Gem sits; the game marks them found as they are mined. */
     gems: [],
-    /** A Bloom's planting Spore, so a cluster keeps one colour and stops after `spreadRadius`. */
+    /** A Bloom's planting Spore, so a cluster keeps one colour and stops past `spreadRadius`. */
     origins: new Map(),
     index(x, y) {
       return y * width + x;
@@ -42,7 +42,7 @@ export function createWorld(random) {
       world.grid[y * width + x] = BLOOM;
       world.origins.set(world.index(x, y), [ox, oy]);
     },
-    /** The two colour choice of a Bloom cluster: 0 cyan, 1 magenta, by its origin. */
+    /** The colour of a Bloom cluster: 0 cyan, 1 magenta, chosen by its origin tile. */
     bloomColor(x, y) {
       const origin = world.origins.get(world.index(x, y));
       if (!origin) return ((x * 7 + y * 13) & 1);
@@ -123,22 +123,20 @@ function generate(world, random) {
     }
   }
 
-  // Spores: rare living seeds embedded deep, which germinate into the first Bloom clusters.
-  for (let i = 0; i < 20; i += 1) {
+  // Sleeping Spores, buried in the stone: left alone they wake and bloom where they lie.
+  for (let i = 0; i < GROWTH.wildSpores; i += 1) {
     const x = randInt(random, 4, width - 5);
-    const y = randInt(random, 24, height - 6);
+    const y = randInt(random, 26, height - 6);
     if (world.get(x, y) !== AIR && world.get(x, y) !== GEM) world.set(x, y, SPORE);
   }
 
   // Heart-Gems: six, buried deep against the bottom, each walled in by Stone.
-  const spots = [];
   let guard = 0;
-  while (spots.length < GEMS && guard < 4000) {
+  while (world.gems.length < GEMS && guard < 4000) {
     guard += 1;
     const x = randInt(random, 8, width - 9);
     const y = randInt(random, 42, height - 6);
-    if (spots.some(([gx, gy]) => Math.abs(gx - x) < 12 && Math.abs(gy - y) < 7)) continue;
-    spots.push([x, y]);
+    if (world.gems.some(([gx, gy]) => Math.abs(gx - x) < 12 && Math.abs(gy - y) < 7)) continue;
     for (let dy = -2; dy <= 2; dy += 1) {
       for (let dx = -2; dx <= 2; dx += 1) {
         if (Math.abs(dx) + Math.abs(dy) <= 2) world.set(x + dx, y + dy, y > 46 ? DEEPSTONE : STONE);
@@ -154,6 +152,17 @@ function generate(world, random) {
   carve(world, spawnX + 1, surface + 2, 2, 2);
   carve(world, spawnX - 1, surface + 5, 2, 3);
   for (let x = spawnX - 1; x <= spawnX + 3; x += 1) world.set(x, surface + 9, SOIL);
+
+  // An old Bloom cluster clinging to the entrance: the first thing the lantern shows you.
+  const old = [spawnX - 3, spawnX + 5];
+  old.forEach((ox, i) => {
+    for (let d = 0; d < 3; d += 1) {
+      const x = ox + (i === 0 ? -d : d);
+      const y = surface + 1 + (d % 2);
+      if (world.get(x, y) !== AIR) world.setBloom(x, y, ox, surface + 1);
+    }
+    if (world.get(ox, surface + 3) !== AIR) world.setBloom(ox, surface + 3, ox, surface + 1);
+  });
 }
 
 /** The tile the player starts on: standing on the surface, beside the entrance pocket. */

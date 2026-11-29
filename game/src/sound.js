@@ -6,6 +6,7 @@ const NOTES = {
   break: { freq: 140, to: 90, time: 0.09, type: 'square', gain: 0.035 },
   harvest: { freq: 660, to: 1180, time: 0.22, type: 'sine', gain: 0.07 },
   spore: { freq: 320, to: 520, time: 0.16, type: 'sine', gain: 0.05 },
+  low: { freq: 240, to: 160, time: 0.5, type: 'triangle', gain: 0.05 },
   gem: { freq: 880, to: 1560, time: 0.4, type: 'triangle', gain: 0.08 },
   win: { freq: 520, to: 1040, time: 0.9, type: 'sine', gain: 0.09 },
   lose: { freq: 300, to: 70, time: 1.1, type: 'sawtooth', gain: 0.06 },

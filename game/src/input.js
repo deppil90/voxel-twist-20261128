@@ -44,6 +44,7 @@ export function createInput(canvas) {
     if (event.button === 0) {
       mineHeld = true;
       confirmQueued = true;
+      jumpQueued = false;
     } else if (event.button === 2) {
       placeQueued = true;
     }

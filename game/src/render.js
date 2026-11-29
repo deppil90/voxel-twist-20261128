@@ -1,18 +1,24 @@
 // Every pixel Bloomdeep draws: flat-colour tiles, the delver and their lantern, Bloom and Gem
 // glows, the darkness the lantern cuts through, particles, the HUD, and the title / win / lose
 // screens. Pure drawing: it reads the game state and paints it, changing nothing.
+//
+// Light is drawn from two cached radial sprites instead of a fresh gradient per glowing tile, so a
+// cavern full of Blooms costs one image draw each rather than a gradient allocation each frame.
 
 import {
-  AIR, BLOCKS, BLOOM, BLOOM_COLORS, CRYSTAL, DEEPSTONE, GEM, HOTBAR, PLAYER, ROOT, SOIL, SPORE,
-  STONE, TILE, VIEW,
+  AIR, BLOCKS, BLOOM, BLOOM_COLORS, CRYSTAL, DEEPSTONE, GEM, GEMS, HOTBAR, PLAYER, ROOT, SOIL,
+  SPORE, STONE, TILE, VIEW,
 } from './config.js';
 import { depthOf, formatTime, MODE_LOSE, MODE_PLAY, MODE_TITLE, MODE_WIN } from './game.js';
-import { lanternPower, lanternRadius } from './light.js';
+import { isLow, lanternPower, lanternRadius, secondsLeft } from './light.js';
 
 const FONT = "'Segoe UI', system-ui, -apple-system, sans-serif";
+const SPRITE_SIZE = 128;
 
 /** Cache parsed colours: tiles ask for the same few hexes thousands of times a second. */
 const colorCache = new Map();
+/** Cache one radial-gradient sprite per glow colour. */
+const spriteCache = new Map();
 
 function parseColor(hex) {
   let rgb = colorCache.get(hex);
@@ -35,6 +41,33 @@ function shade(hex, amount) {
 function alpha(hex, a) {
   const [r, g, b] = parseColor(hex);
   return `rgba(${r},${g},${b},${a})`;
+}
+
+/** A soft radial light, drawn once and reused: the centre is solid, the rim is transparent. */
+function lightSprite(color) {
+  let sprite = spriteCache.get(color);
+  if (sprite) return sprite;
+  sprite = document.createElement('canvas');
+  sprite.width = SPRITE_SIZE;
+  sprite.height = SPRITE_SIZE;
+  const sctx = sprite.getContext('2d');
+  const r = SPRITE_SIZE / 2;
+  const gradient = sctx.createRadialGradient(r, r, 0, r, r, r);
+  gradient.addColorStop(0, alpha(color, 1));
+  gradient.addColorStop(0.55, alpha(color, 0.62));
+  gradient.addColorStop(1, alpha(color, 0));
+  sctx.fillStyle = gradient;
+  sctx.fillRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
+  spriteCache.set(color, sprite);
+  return sprite;
+}
+
+/** Draw a cached light sprite centred on a point. */
+function drawGlowSprite(ctx, color, x, y, radius, strength) {
+  if (radius <= 0 || strength <= 0) return;
+  ctx.globalAlpha = Math.min(1, strength);
+  ctx.drawImage(lightSprite(color), x - radius, y - radius, radius * 2, radius * 2);
+  ctx.globalAlpha = 1;
 }
 
 /** Deterministic per-tile noise, 0 to 1, so flat tiles still read as rock. */
@@ -97,6 +130,7 @@ function drawFrame(ctx, dctx, dark, game, mouse) {
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
   ctx.clearRect(0, 0, VIEW.width, VIEW.height);
 
   // The dark the game lives in: a cool vignette, lighter near the surface.
@@ -117,7 +151,7 @@ function drawFrame(ctx, dctx, dark, game, mouse) {
       drawTile(ctx, game, x, y);
     }
   }
-  drawMining(ctx, game, camX, camY);
+  drawMining(ctx, game);
   drawParticles(ctx, game);
   drawPlayer(ctx, game);
   ctx.restore();
@@ -132,6 +166,7 @@ function drawFrame(ctx, dctx, dark, game, mouse) {
     drawHud(ctx, game);
     if (run.mode === MODE_WIN) drawEnd(ctx, game, true);
     if (run.mode === MODE_LOSE) drawEnd(ctx, game, false);
+    if (run.mode === MODE_PLAY && isLow(game.light)) drawWarning(ctx, game);
   }
   drawVignette(ctx);
 }
@@ -338,6 +373,7 @@ function drawSpore(ctx, px, py, clock) {
   const cx = px + TILE / 2;
   const cy = py + TILE / 2;
   const pulse = 0.65 + 0.35 * Math.sin(clock * 2.4);
+
   ctx.fillStyle = alpha('#9ff0b8', 0.1 * pulse);
   ctx.fillRect(px, py, TILE, TILE);
   ctx.beginPath();
@@ -359,8 +395,8 @@ function drawSpore(ctx, px, py, clock) {
   ctx.stroke();
 }
 
-/** The mining crack and gold progress arc on the tile being worked. */
-function drawMining(ctx, game, camX, camY) {
+/** The mining cracks and gold progress arc on the tile being worked. */
+function drawMining(ctx, game) {
   const { mine } = game;
   if (mine.tx < 0 || mine.t <= 0) return;
   const kind = game.world.get(mine.tx, mine.ty);
@@ -508,22 +544,12 @@ function drawPlayer(ctx, game) {
   ctx.restore();
 }
 
-/** A tile-sized light source, punched out of the darkness overlay. */
-function lightHole(dctx, sx, sy, radius, strength) {
-  if (radius <= 0) return;
-  const gradient = dctx.createRadialGradient(sx, sy, 0, sx, sy, radius);
-  gradient.addColorStop(0, `rgba(255,255,255,${strength})`);
-  gradient.addColorStop(0.55, `rgba(255,255,255,${strength * 0.62})`);
-  gradient.addColorStop(1, 'rgba(255,255,255,0)');
-  dctx.fillStyle = gradient;
-  dctx.fillRect(sx - radius, sy - radius, radius * 2, radius * 2);
-}
-
 /** Paint the darkness, cut by the lantern and every glowing block, then draw it over the world. */
 function drawLighting(ctx, dctx, dark, game, camX, camY) {
   const bounds = visibleBounds(game, camX, camY);
   dctx.setTransform(1, 0, 0, 1, 0, 0);
   dctx.globalCompositeOperation = 'source-over';
+  dctx.globalAlpha = 1;
   dctx.clearRect(0, 0, VIEW.width, VIEW.height);
   dctx.fillStyle = 'rgba(3,5,11,0.9)';
   dctx.fillRect(0, 0, VIEW.width, VIEW.height);
@@ -533,7 +559,7 @@ function drawLighting(ctx, dctx, dark, game, camX, camY) {
   const sx = (body.x + PLAYER.width / 2) * TILE - camX;
   const sy = (body.y + PLAYER.height * 0.5) * TILE - camY;
   const flicker = 1 + Math.sin(game.clock * 8.4) * 0.014 + Math.sin(game.clock * 21.7) * 0.008;
-  lightHole(dctx, sx, sy, lanternRadius(game.light) * TILE * flicker, 1);
+  drawGlowSprite(dctx, '#ffffff', sx, sy, lanternRadius(game.light) * TILE * flicker, 1);
 
   for (let y = bounds.y0; y <= bounds.y1; y += 1) {
     for (let x = bounds.x0; x <= bounds.x1; x += 1) {
@@ -544,8 +570,8 @@ function drawLighting(ctx, dctx, dark, game, camX, camY) {
       const px = (x + 0.5) * TILE - camX;
       const py = (y + 0.5) * TILE - camY;
       if (px < -120 || px > VIEW.width + 120 || py < -120 || py > VIEW.height + 120) continue;
-      const quality = kind === BLOOM ? 0.82 : 0.7;
-      lightHole(dctx, px, py, glow * TILE * 1.3, quality);
+      const quality = kind === BLOOM ? 0.72 : 0.7;
+      drawGlowSprite(dctx, '#ffffff', px, py, glow * TILE * 1.3, quality);
     }
   }
 
@@ -564,13 +590,9 @@ function drawGlows(ctx, game, camX, camY) {
   const power = lanternPower(game.light);
   const lanternR = lanternRadius(game.light) * TILE * 1.1;
 
-  const warm = ctx.createRadialGradient(sx, sy, 0, sx, sy, lanternR);
-  warm.addColorStop(0, `rgba(255,196,120,${0.42 * power})`);
-  warm.addColorStop(0.4, `rgba(255,158,78,${0.2 * power})`);
-  warm.addColorStop(1, 'rgba(255,120,40,0)');
-  ctx.fillStyle = warm;
-  ctx.fillRect(sx - lanternR, sy - lanternR, lanternR * 2, lanternR * 2);
+  drawGlowSprite(ctx, '#ffc478', sx, sy, lanternR, 0.42 * power);
 
+  const pulse = 0.9 + 0.1 * Math.sin(game.clock * 2.6);
   for (let y = bounds.y0; y <= bounds.y1; y += 1) {
     for (let x = bounds.x0; x <= bounds.x1; x += 1) {
       const kind = game.world.get(x, y);
@@ -580,8 +602,8 @@ function drawGlows(ctx, game, camX, camY) {
       let strength = 0;
       if (kind === BLOOM) {
         color = BLOOM_COLORS[game.world.bloomColor(x, y)].halo;
-        radius = TILE * 2.9;
-        strength = 0.3;
+        radius = TILE * 2.7;
+        strength = 0.22 * pulse;
       } else if (kind === GEM) {
         color = '#ffcf5c';
         radius = TILE * 2.4;
@@ -599,18 +621,27 @@ function drawGlows(ctx, game, camX, camY) {
       const px = (x + 0.5) * TILE - camX;
       const py = (y + 0.5) * TILE - camY;
       if (px < -radius || px > VIEW.width + radius || py < -radius || py > VIEW.height + radius) continue;
-      const glow = ctx.createRadialGradient(px, py, 0, px, py, radius);
-      glow.addColorStop(0, alpha(color, strength));
-      glow.addColorStop(0.5, alpha(color, strength * 0.4));
-      glow.addColorStop(1, alpha(color, 0));
-      ctx.fillStyle = glow;
-      ctx.fillRect(px - radius, py - radius, radius * 2, radius * 2);
+      drawGlowSprite(ctx, color, px, py, radius, strength);
     }
   }
   ctx.restore();
 }
 
-/** The hovered tile, the reach ring and the crosshair. */
+/** A red pulse around the frame while the lantern is nearly out. */
+function drawWarning(ctx, game) {
+  const urgency = 1 - game.light.value / 0.25;
+  const beat = 0.5 + 0.5 * Math.sin(game.clock * 5.2);
+  const edge = ctx.createRadialGradient(
+    VIEW.width / 2, VIEW.height / 2, VIEW.height * 0.34,
+    VIEW.width / 2, VIEW.height / 2, VIEW.height * 0.78,
+  );
+  edge.addColorStop(0, 'rgba(255,40,60,0)');
+  edge.addColorStop(1, `rgba(255,40,60,${0.12 + 0.3 * urgency * beat})`);
+  ctx.fillStyle = edge;
+  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+}
+
+/** The hovered tile and the crosshair. */
 function drawTarget(ctx, game, camX, camY, mouse) {
   if (!mouse || game.run.mode !== MODE_PLAY) return;
   const target = game.target;
@@ -643,7 +674,7 @@ function drawHud(ctx, game) {
   ctx.letterSpacing = '2px';
   ctx.fillText('HEART-GEMS', 44, 42);
   ctx.letterSpacing = '0px';
-  for (let i = 0; i < 6; i += 1) {
+  for (let i = 0; i < GEMS; i += 1) {
     const cx = 52 + i * 26;
     const cy = 64;
     diamondPath(ctx, cx, cy, 8);
@@ -662,7 +693,7 @@ function drawHud(ctx, game) {
   ctx.fillStyle = '#ffcf5c';
   ctx.font = `700 18px ${FONT}`;
   ctx.textAlign = 'right';
-  ctx.fillText(`${run.gems}/6`, 304, 64);
+  ctx.fillText(`${run.gems}/${GEMS}`, 304, 64);
   ctx.textAlign = 'left';
 
   // Depth, clock and the growing count of living blocks.
@@ -686,7 +717,7 @@ function drawHud(ctx, game) {
   ctx.textAlign = 'left';
 
   // Lantern bar.
-  const low = game.light.value < 0.22;
+  const low = isLow(game.light);
   const pulse = low ? 0.55 + 0.45 * Math.abs(Math.sin(game.clock * 4)) : 1;
   panel(ctx, 24, VIEW.height - 108, 332, 84, 16, 0.55);
   ctx.fillStyle = low ? `rgba(255,120,110,${pulse})` : '#ffdca0';
@@ -727,6 +758,14 @@ function drawHud(ctx, game) {
     ctx.moveTo(barX + (barW / 4) * i, barY + 2);
     ctx.lineTo(barX + (barW / 4) * i, barY + barH - 2);
     ctx.stroke();
+  }
+
+  // A hint under the bar when the lantern is guttering.
+  if (low) {
+    const seconds = Math.max(0, Math.floor(secondsLeft(game.light, depthOf(game))));
+    ctx.fillStyle = `rgba(255,150,140,${pulse})`;
+    ctx.font = `600 12px ${FONT}`;
+    ctx.fillText(`HARVEST A BLOOM  ·  ${seconds}s OF LIGHT LEFT`, 46, VIEW.height - 22);
   }
 
   // Block slots.
@@ -798,13 +837,13 @@ function drawBlockIcon(ctx, kind, cx, cy, size) {
   ctx.fillRect(cx - size / 2 + 2, cy - size / 2 + 2, size - 4, 3);
 }
 
-/** The title screen: the game's name and rules over a staged Bloom cavern. */
+/** The title screen: the game's name, its rules and the best run, over a staged Bloom cavern. */
 function drawTitle(ctx, game) {
   const backdrop = ctx.createLinearGradient(0, 0, 0, VIEW.height);
-  backdrop.addColorStop(0, 'rgba(3,6,12,0.62)');
-  backdrop.addColorStop(0.42, 'rgba(3,6,12,0.3)');
-  backdrop.addColorStop(0.75, 'rgba(2,4,9,0.86)');
-  backdrop.addColorStop(1, 'rgba(2,4,9,0.95)');
+  backdrop.addColorStop(0, 'rgba(3,6,12,0.5)');
+  backdrop.addColorStop(0.42, 'rgba(3,6,12,0.24)');
+  backdrop.addColorStop(0.78, 'rgba(2,4,9,0.82)');
+  backdrop.addColorStop(1, 'rgba(2,4,9,0.93)');
   ctx.fillStyle = backdrop;
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
 
@@ -855,15 +894,23 @@ function drawTitle(ctx, game) {
   });
   ctx.textAlign = 'center';
 
+  if (game.best) {
+    ctx.fillStyle = 'rgba(255,214,120,0.85)';
+    ctx.font = `600 14px ${FONT}`;
+    ctx.letterSpacing = '2px';
+    ctx.fillText(`BEST RUN ${formatTime(game.best)}`, cx, 524);
+    ctx.letterSpacing = '0px';
+  }
+
   const pulse = 0.65 + 0.35 * Math.abs(Math.sin(game.clock * 2.2));
   ctx.fillStyle = `rgba(255,240,200,${pulse})`;
   ctx.font = `700 22px ${FONT}`;
   ctx.letterSpacing = '4px';
-  ctx.fillText('PRESS ENTER TO DESCEND', cx, 566);
+  ctx.fillText('PRESS ENTER TO DESCEND', cx, 572);
   ctx.letterSpacing = '0px';
   ctx.fillStyle = 'rgba(190,225,255,0.55)';
   ctx.font = `500 13px ${FONT}`;
-  ctx.fillText('or click anywhere', cx, 600);
+  ctx.fillText('or click anywhere', cx, 606);
 }
 
 /** The win or lose screen with the run's numbers. */
@@ -884,7 +931,7 @@ function drawEnd(ctx, game, won) {
   ctx.fillStyle = won ? '#ffd77a' : '#ff92a8';
   ctx.font = `600 12px ${FONT}`;
   ctx.letterSpacing = '5px';
-  ctx.fillText(won ? 'THE DEEP GIVES UP ITS LAST HEART' : 'YOUR LANTERN HAS GONE OUT', cx, 226);
+  ctx.fillText(won ? 'THE DEEP GIVES UP ITS LAST HEART' : 'YOUR LANTERN HAS GONE OUT', cx, 218);
   ctx.letterSpacing = '0px';
 
   const grad = ctx.createLinearGradient(cx - 320, 0, cx + 320, 0);
@@ -903,7 +950,7 @@ function drawEnd(ctx, game, won) {
   ctx.fillStyle = grad;
   ctx.font = `900 76px ${FONT}`;
   ctx.letterSpacing = '4px';
-  ctx.fillText(won ? 'THE SIXTH GEM' : 'THE DARK TOOK YOU', cx, 300);
+  ctx.fillText(won ? 'THE SIXTH GEM' : 'THE DARK TOOK YOU', cx, 292);
   ctx.restore();
   ctx.letterSpacing = '0px';
 
@@ -911,18 +958,26 @@ function drawEnd(ctx, game, won) {
   ctx.font = `500 19px ${FONT}`;
   ctx.fillText(
     won ? 'Six hearts carried up from the bottom of the bloom-lit deep.' : `The lantern ran dry at ${depthOf(game)} m, alone with the Blooms.`,
-    cx, 356,
+    cx, 344,
   );
 
   ctx.fillStyle = 'rgba(220,240,255,0.8)';
   ctx.font = `600 15px ${FONT}`;
   ctx.letterSpacing = '2px';
-  ctx.fillText(`HEART-GEMS ${game.run.gems} / 6      TIME ${formatTime(game.run.time)}      DEPTH ${depthOf(game)} m`, cx, 402);
+  ctx.fillText(`HEART-GEMS ${game.run.gems} / ${GEMS}      TIME ${formatTime(game.run.time)}      DEPTH ${depthOf(game)} m`, cx, 386);
   ctx.letterSpacing = '0px';
 
-  for (let i = 0; i < 6; i += 1) {
-    const gx = cx - 78 + i * 28;
-    diamondPath(ctx, gx, 438, 9);
+  if (won && game.best) {
+    ctx.fillStyle = 'rgba(255,214,120,0.8)';
+    ctx.font = `600 13px ${FONT}`;
+    ctx.letterSpacing = '2px';
+    ctx.fillText(`BEST RUN ${formatTime(game.best)}`, cx, 418);
+    ctx.letterSpacing = '0px';
+  }
+
+  for (let i = 0; i < GEMS; i += 1) {
+    const gx = cx - ((GEMS - 1) * 28) / 2 + i * 28;
+    diamondPath(ctx, gx, 452, 9);
     ctx.fillStyle = i < game.run.gems ? '#ffcf5c' : 'rgba(255,255,255,0.07)';
     ctx.fill();
     ctx.strokeStyle = i < game.run.gems ? '#fff4c8' : 'rgba(255,255,255,0.18)';
@@ -934,11 +989,11 @@ function drawEnd(ctx, game, won) {
   ctx.fillStyle = `rgba(255,240,200,${pulse})`;
   ctx.font = `700 20px ${FONT}`;
   ctx.letterSpacing = '4px';
-  ctx.fillText('PRESS R TO DESCEND AGAIN', cx, 512);
+  ctx.fillText('PRESS R TO DESCEND AGAIN', cx, 520);
   ctx.letterSpacing = '0px';
   ctx.fillStyle = 'rgba(190,225,255,0.5)';
   ctx.font = `500 13px ${FONT}`;
-  ctx.fillText('Enter or click also restarts', cx, 544);
+  ctx.fillText('Enter or click also restarts', cx, 552);
 }
 
 /** A soft edge darkening, so the eye stays on the middle of the frame. */

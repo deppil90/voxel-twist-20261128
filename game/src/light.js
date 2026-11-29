@@ -25,12 +25,23 @@ export function refillLight(light, amount) {
   light.value = Math.min(LIGHT.start, light.value + amount);
 }
 
+/** True when the lantern is low enough to warn the delver. */
+export function isLow(light) {
+  return light.value <= LIGHT.warnAt;
+}
+
 /** How far the lantern reaches in tiles, easing off as it empties. */
 export function lanternRadius(light) {
-  return LIGHT.radiusMin + (LIGHT.radiusMax - LIGHT.radiusMin) * Math.sqrt(light.value);
+  return LIGHT.radiusMin + (LIGHT.radiusMax - LIGHT.radiusMin) * Math.sqrt(Math.max(0, light.value));
 }
 
 /** How strong the lantern's warm halo is: never fully dark while any light is left. */
 export function lanternPower(light) {
   return 0.55 + light.value * 0.45;
+}
+
+/** How many seconds of light are left at this depth, for the HUD's hint. */
+export function secondsLeft(light, depth) {
+  const rate = drainAt(depth);
+  return rate > 0 ? light.value / rate : Infinity;
 }

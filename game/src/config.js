@@ -1,5 +1,5 @@
 // Every tuning number of Bloomdeep lives here: the world's size, the block kinds, how fast the
-// lantern drains, how fast Spores grow into Blooms and how far a Bloom may spread. Tiles are the
+// lantern drains, how fast Spores grow into Blooms and which blocks a Bloom may eat. Tiles are the
 // unit of length, seconds the unit of time. Nothing else in the game hard-codes a tuning value.
 
 /** Fixed simulation step, in seconds. */
@@ -54,6 +54,8 @@ export const PLAYER = {
   jump: 11.2,
   gravity: 34,
   reach: 4.6,
+  /** Grace after leaving a ledge in which a jump still counts, so hops feel forgiving. */
+  coyote: 0.11,
 };
 
 /** Hotbar: the blocks the player may place, in slot order (keys 1 to 3). */
@@ -62,30 +64,41 @@ export const HOTBAR = [SOIL, STONE, SPORE];
 /** The lantern: starts full, drains at these rates per second at the surface and in the deep. */
 export const LIGHT = {
   start: 1,
-  drainSurface: 0.0032,
-  drainDeep: 0.0115,
+  drainSurface: 0.003,
+  drainDeep: 0.0095,
   depthStart: 6,
   depthFull: 48,
-  bloomRefill: 0.2,
-  crystalRefill: 0.08,
+  bloomRefill: 0.24,
+  crystalRefill: 0.1,
   radiusMin: 3.6,
   radiusMax: 9.4,
+  /** Below this share of the bar the HUD and the edges of the screen warn of the dark. */
+  warnAt: 0.25,
 };
 
-/** Spore and Bloom growth: a Spore germinates after this many seconds, a Bloom spreads this often. */
+/**
+ * Spore and Bloom growth. A planted Spore germinates after a few seconds; a Bloom then spreads
+ * onto a neighbouring block of any kind a living cluster can eat, until the cluster is
+ * `spreadRadius` tiles from the Spore it was planted from. Radius 3 is the hard safety cap: a
+ * cluster can never grow past 3 tiles, so a tunnel is never sealed for longer than it takes to
+ * mine one Bloom.
+ */
 export const GROWTH = {
   germinateMin: 3.5,
   germinateMax: 7.5,
-  spreadEvery: 2.4,
-  spreadChance: 0.7,
-  /** A Bloom never spreads farther than this many tiles from the Spore that was planted (safety cap). */
-  spreadRadius: 4,
+  spreadEvery: 2.6,
+  spreadChance: 0.5,
+  spreadRadius: 3,
+  /** The blocks a Bloom can consume: everything living-cored, never rock-hard Crystal or a Gem. */
+  spreadKinds: [SOIL, ROOT, STONE, DEEPSTONE],
+  /** How many sleeping Spores the world hides in the deep. */
+  wildSpores: 14,
   /** Chance that breaking Soil or a Bloom yields a Spore to plant again. */
   sporeFromSoil: 0.16,
   sporeFromBloom: 0.4,
 };
 
-/** What the mine bar needs, and how far the camera eases behind the player. */
-export const MINE = { reachJitter: 0.05, cameraEase: 8 };
+/** How far the camera eases behind the player. */
+export const MINE = { cameraEase: 8 };
 
-export const BEST_KEY = 'bloomdeep-best';
+export const BEST_KEY = 'bloomdeep-best-time';

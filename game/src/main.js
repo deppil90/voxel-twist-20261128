@@ -21,11 +21,13 @@ const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() 
 const canvas = document.getElementById('game');
 const game = createGame(seed);
 const renderer = createRenderer(canvas);
+/** A handle for the screenshot tool and for inspecting a run from the console. */
+window.bloomdeep = game;
 
 /** Screenshot mode: stage a scene, paint it a few frames, then flag it ready. */
 function runShot(name) {
   stageShot(name, game);
-  const mouse = name === 'play' ? { x: VIEW.width * 0.62, y: VIEW.height * 0.52 } : null;
+  const mouse = name === 'cover' || name === 'play' ? { x: VIEW.width * 0.62, y: VIEW.height * 0.52 } : null;
   let painted = 0;
   function paint() {
     updateTarget(game, mouse);
@@ -68,24 +70,26 @@ function runGame() {
     if (slot >= 0) game.selected = slot;
 
     let jump = false;
-    let placePressed = false;
+    let place = false;
     if (accumulator >= STEP) {
       jump = input.takeJump();
-      placePressed = input.takePlace();
+      place = input.takePlace();
     }
-    let advanced = 0;
+
     while (accumulator >= STEP) {
       accumulator -= STEP;
       const tile = tileUnderMouse(game, input.mouse);
       const ctl = { move: input.move(), jump: false, mine: null, place: null };
       if (game.run.mode === MODE_PLAY) {
         ctl.jump = jump;
+        jump = false;
         if (input.isMining()) ctl.mine = tile;
-        if (placePressed && advanced === 0) ctl.place = tile;
+        if (place) {
+          ctl.place = tile;
+          place = false;
+        }
       }
       stepGame(game, STEP, ctl);
-      jump = false;
-      advanced += 1;
     }
 
     updateTarget(game, input.mouse);
@@ -99,5 +103,10 @@ function runGame() {
   requestAnimationFrame(frame);
 }
 
-if (shot) runShot(shot);
-else runGame();
+if (shot) {
+  runShot(shot);
+} else {
+  // The title sits over a staged Bloom cavern, so the first screen shows the twist at work.
+  stageShot('start', game);
+  runGame();
+}

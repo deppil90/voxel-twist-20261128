@@ -1,9 +1,13 @@
-// The twist: living blocks. A planted Spore germinates into a Bloom after a few seconds, a Bloom
-// keeps spreading onto neighbouring Soil, and every cluster stays within a short radius of its
-// planting Spore. Pruning is just mining a Bloom, so a tunnel can always be reopened.
+// The twist: living blocks. A planted Spore germinates into a Bloom after a few seconds, then the
+// Bloom eats its neighbours — Soil, Root, Stone, even Deepstone — and each eaten block becomes a
+// Bloom too. Every cluster stays within `spreadRadius` tiles of the Spore it grew from, and pruning
+// is just mining a Bloom, so a tunnel the growth seals can always be reopened.
 
-import { BLOOM, GROWTH, SOIL, SPORE } from './config.js';
+import { BLOOM, GROWTH, SPORE } from './config.js';
 import { chance, shuffled } from './random.js';
+
+const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const spreadSet = new Set(GROWTH.spreadKinds);
 
 /** Growth bookkeeping for one world: when each Spore germinates and each Bloom next spreads. */
 export function createGrowth(world, random) {
@@ -16,9 +20,10 @@ export function addSpore(growth, x, y, delay) {
   growth.spores.set(growth.world.index(x, y), { x, y, ready: delay });
 }
 
-/** Register a field Spore found during world generation. */
+/** Register a field Spore found during world generation; those open on their own timer. */
 export function addWildSpore(growth, x, y) {
-  addSpore(growth, x, y, GROWTH.germinateMin + growth.random() * (GROWTH.germinateMax - GROWTH.germinateMin));
+  const wait = GROWTH.germinateMin + growth.random() * (GROWTH.germinateMax - GROWTH.germinateMin);
+  addSpore(growth, x, y, wait);
 }
 
 /** Forget a tile that was mined or replaced, so growth never resurrects it. */
@@ -34,23 +39,20 @@ function germinate(growth, x, y) {
   if (world.get(x, y) !== SPORE) return;
   world.setBloom(x, y, x, y);
   growth.blooms.set(world.index(x, y), {
-    x,
-    y,
-    next: GROWTH.spreadEvery * (0.6 + growth.random() * 0.8),
+    x, y, next: GROWTH.spreadEvery * (0.6 + growth.random() * 0.8),
   });
 }
 
-/** Spread one Bloom to one random Soil neighbour inside its cluster radius. */
+/** Eat one neighbouring block, if any is edible and still inside the cluster's radius. */
 function spread(growth, x, y) {
   const { world, random } = growth;
   const origin = world.origins.get(world.index(x, y)) ?? [x, y];
   if (!chance(random, GROWTH.spreadChance)) return;
-  for (const [dx, dy] of shuffled(random, [[1, 0], [-1, 0], [0, 1], [0, -1]])) {
+  for (const [dx, dy] of shuffled(random, NEIGHBOURS)) {
     const nx = x + dx;
     const ny = y + dy;
-    if (world.get(nx, ny) !== SOIL) continue;
-    const far = Math.max(Math.abs(nx - origin[0]), Math.abs(ny - origin[1]));
-    if (far > GROWTH.spreadRadius) continue;
+    if (!spreadSet.has(world.get(nx, ny))) continue;
+    if (Math.max(Math.abs(nx - origin[0]), Math.abs(ny - origin[1])) > GROWTH.spreadRadius) continue;
     world.setBloom(nx, ny, origin[0], origin[1]);
     growth.blooms.set(world.index(nx, ny), {
       x: nx,

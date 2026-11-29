@@ -1,6 +1,6 @@
 // The delver: a small body with gravity, running and jumping through the tile grid, plus the
 // reach rules for mining and placing. It owns no rendering and no game state beyond its body,
-// facing and the blocks it carries.
+// facing, the blocks it carries and its jump grace timer.
 
 import { AIR, BLOCKS, PLAYER } from './config.js';
 
@@ -9,6 +9,7 @@ export function createPlayer(x, y) {
   return {
     body: { x, y, vx: 0, vy: 0 },
     onGround: false,
+    coyote: 0,
     facing: 1,
     walk: 0,
     inv: { soil: 4, stone: 3, spore: 2 },
@@ -69,6 +70,7 @@ function moveY(player, world, dy) {
 /**
  * Step the body with the intent `{ move, jump }` (move in -1..1, jump a fresh press). The body
  * collides with every solid block: Soil, Stone, Deepstone, Spore, Bloom, Gem, Root and Crystal.
+ * A jump pressed just after stepping off a ledge still counts, for `PLAYER.coyote` seconds.
  */
 export function updatePlayer(player, world, dt, intent) {
   const body = player.body;
@@ -80,16 +82,19 @@ export function updatePlayer(player, world, dt, intent) {
   } else {
     player.walk = 0;
   }
-  if (intent.jump && player.onGround) {
+
+  if (player.onGround) player.coyote = PLAYER.coyote;
+  else player.coyote = Math.max(0, player.coyote - dt);
+  if (intent.jump && (player.onGround || player.coyote > 0)) {
     body.vy = -PLAYER.jump;
     player.onGround = false;
+    player.coyote = 0;
   }
+
   body.vy = Math.min(body.vy + PLAYER.gravity * dt, 24);
   moveX(player, world, body.vx * dt);
-  const wasGround = player.onGround;
   player.onGround = false;
   moveY(player, world, body.vy * dt);
-  if (!player.onGround && wasGround && Math.abs(body.vy) < 0.01) player.onGround = true;
 
   // The world edge and the open sky are soft walls; the floor of the deep is solid.
   const maxX = world.width - PLAYER.width - 0.001;
@@ -103,7 +108,9 @@ export function updatePlayer(player, world, dt, intent) {
  * broke this step, or 0; the caller uses `mine.tx`/`mine.ty` for where it happened.
  */
 export function updateMining(mine, player, world, dt, tile) {
-  if (!tile || !inReach(player, tile.x, tile.y) || !BLOCKS[world.get(tile.x, tile.y)].solid) {
+  const mineable = tile && world.inBounds(tile.x, tile.y)
+    && inReach(player, tile.x, tile.y) && BLOCKS[world.get(tile.x, tile.y)].solid;
+  if (!mineable) {
     mine.tx = -1;
     mine.ty = -1;
     mine.t = 0;

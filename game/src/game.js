@@ -3,8 +3,8 @@
 // particle bursts. Rendering lives in render.js; rules for growing blocks in growth.js.
 
 import {
-  AIR, BLOOM, BLOCKS, CRYSTAL, DEEPSTONE, GEM, GEMS, GROWTH, HOTBAR, LIGHT, ROOT, SOIL, SPORE,
-  STONE, TILE, VIEW,
+  AIR, BEST_KEY, BLOOM, BLOCKS, CRYSTAL, DEEPSTONE, GEM, GEMS, GROWTH, HOTBAR, LIGHT, ROOT, SOIL,
+  SPORE, STONE, TILE, VIEW,
 } from './config.js';
 import { chance, createRandom } from './random.js';
 import { createWorld, spawnPoint } from './world.js';
@@ -12,7 +12,7 @@ import { addSpore, addWildSpore, createGrowth, forgetTile, updateGrowth } from '
 import {
   canPlace, createPlayer, inReach, playerCenter, updateMining, updatePlayer,
 } from './player.js';
-import { createLight, refillLight, updateLight } from './light.js';
+import { createLight, isLow, refillLight, updateLight } from './light.js';
 
 export const MODE_TITLE = 'title';
 export const MODE_PLAY = 'play';
@@ -22,9 +22,27 @@ export const MODE_LOSE = 'lose';
 const INVENTORY_KEY = { [SOIL]: 'soil', [STONE]: 'stone', [SPORE]: 'spore' };
 const BLOCK_LABEL = { [SOIL]: 'Soil', [STONE]: 'Stone', [SPORE]: 'Spore' };
 
+/** The best winning time saved on this machine, in seconds; 0 when there is none yet. */
+function loadBest() {
+  try {
+    const saved = Number.parseFloat(window.localStorage.getItem(BEST_KEY) ?? '');
+    return Number.isFinite(saved) && saved > 0 ? saved : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveBest(seconds) {
+  try {
+    window.localStorage.setItem(BEST_KEY, String(Math.round(seconds)));
+  } catch {
+    // A browser that blocks storage simply keeps no record.
+  }
+}
+
 /** Build a game around a seed. The title screen is the first state. */
 export function createGame(seed) {
-  const game = { best: 0, sound: null };
+  const game = { best: loadBest(), sound: null };
   resetGame(game, seed);
   return game;
 }
@@ -50,6 +68,7 @@ export function resetGame(game, seed) {
   game.target = null;
   game.now = 0;
   game.clock = 0;
+  game.warned = false;
   updateCamera(game, 0, true);
 }
 
@@ -57,7 +76,7 @@ export function resetGame(game, seed) {
 export function beginRun(game, seed = game.seed + 1) {
   resetGame(game, seed);
   game.run.mode = MODE_PLAY;
-  announce(game, 'Plant a Spore (3) and harvest the Blooms for light.', 4.5);
+  announce(game, 'Plant a Spore (3), harvest the Blooms for light.', 5);
 }
 
 /** Tiles below the surface, the depth the HUD shows and the lantern's drain follows. */
@@ -153,15 +172,18 @@ function breakTile(game, x, y, kind) {
 
   if (kind === SOIL || kind === ROOT) {
     inv.soil += 1;
+    game.sound?.('break');
     if (chance(game.rng, GROWTH.sporeFromSoil)) {
       inv.spore += 1;
       announce(game, 'A Spore was hiding in the soil.');
     }
   } else if (kind === STONE || kind === DEEPSTONE) {
     inv.stone += 1;
+    game.sound?.('break');
   } else if (kind === SPORE) {
     inv.spore += 1;
     announce(game, 'Spore gathered. Plant it (3) to grow light.');
+    game.sound?.('spore');
   } else if (kind === BLOOM) {
     refillLight(game.light, LIGHT.bloomRefill);
     if (chance(game.rng, GROWTH.sporeFromBloom)) inv.spore += 1;
@@ -173,11 +195,17 @@ function breakTile(game, x, y, kind) {
     game.sound?.('harvest');
   } else if (kind === GEM) {
     game.run.gems += 1;
-    announce(game, `Heart-Gem ${game.run.gems} of ${GEMS}.`);
     game.sound?.('gem');
     if (game.run.gems >= GEMS) {
       game.run.mode = MODE_WIN;
+      game.run.message = '';
       game.sound?.('win');
+      if (!game.best || game.run.time < game.best) {
+        game.best = game.run.time;
+        saveBest(game.best);
+      }
+    } else {
+      announce(game, `Heart-Gem ${game.run.gems} of ${GEMS}.`);
     }
   }
 }
@@ -224,13 +252,21 @@ export function stepGame(game, dt, ctl) {
   if (ctl.place) placeSelected(game, ctl.place.x, ctl.place.y);
   updateCamera(game, dt);
 
+  if (isLow(game.light) && !game.warned) {
+    game.warned = true;
+    announce(game, 'The lantern gutters: mine a Bloom to feed it.', 3.6);
+  } else if (!isLow(game.light)) {
+    game.warned = false;
+  }
+
   if (dark && game.run.mode === MODE_PLAY) {
     game.run.mode = MODE_LOSE;
+    game.run.message = '';
     game.sound?.('lose');
   }
 }
 
-/** Stage helper: plant a Bloom with a remembered origin (used by the screenshot scenes). */
+/** Stage helper: plant one Bloom with a remembered origin (used by the screenshot scenes). */
 export function plantBloom(game, x, y, ox, oy) {
   game.world.setBloom(x, y, ox, oy);
   game.growth.blooms.set(game.world.index(x, y), {

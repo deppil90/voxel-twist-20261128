@@ -1,6 +1,7 @@
 // The screenshot scenes behind ?shot=start|cover|play|end&seed=N. Each one rebuilds the real
 // world and then carves and plants it into a scene that shows the game at its best: the title,
 // the twist (a Bloom cavern in the lantern's circle), a dig toward a Heart-Gem, and the win.
+// The seed only nudges the fixed scene layout, so every screenshot is a real render of this code.
 
 import {
   AIR, CRYSTAL, DEEPSTONE, GEM, PLAYER, SOIL, SPORE, STONE, TILE, VIEW,
@@ -12,7 +13,7 @@ const BOARD = 20261128;
 
 /** Stage one named scene on `game`; called once at boot in shot mode. */
 export function stageShot(name, game) {
-  resetGame(game, BOARD);
+  resetGame(game, BOARD + (game.seed % 97));
   game.clock = 2.4;
   game.run.message = '';
   if (name === 'start') return stageTitle(game);
@@ -21,7 +22,7 @@ export function stageShot(name, game) {
   return stageCover(game);
 }
 
-/** Carve an elliptical cave with a ragged edge and a solid floor. */
+/** Carve an elliptical cave with a ragged edge and a solid floor; returns the floor row. */
 function carveCave(game, cx, cy, rx, ry, random) {
   const world = game.world;
   for (let y = cy - ry - 1; y <= cy + ry + 1; y += 1) {
@@ -79,13 +80,13 @@ function frameAt(game, cx, cy) {
 
 /** Title screen over a cave lit by two Bloom clusters. */
 function stageTitle(game) {
-  const random = createRandom(7101);
+  const random = createRandom(7101 + game.seed);
   const cx = 48;
   const cy = 30;
-  const rx = 19;
+  const rx = 18;
   const ry = 9;
   const floor = carveCave(game, cx, cy, rx, ry, random);
-  bloomWalls(game, cx, cy, rx, ry, 0.8, random, [cx - 13, floor - 1], [cx + 12, cy - 6]);
+  bloomWalls(game, cx, cy, rx, ry, 0.55, random, [cx - 13, floor - 1], [cx + 12, cy - 6]);
   for (let i = 0; i < 5; i += 1) {
     const x = cx - 12 + i * 6;
     game.world.set(x, floor - 1, CRYSTAL);
@@ -99,13 +100,13 @@ function stageTitle(game) {
 
 /** The cover: a deep Bloom cavern in the lantern's warm circle, HUD up. */
 function stageCover(game) {
-  const random = createRandom(4242);
+  const random = createRandom(4242 + game.seed);
   const cx = 50;
   const cy = 45;
-  const rx = 18;
-  const ry = 9;
+  const rx = 15;
+  const ry = 7;
   const floor = carveCave(game, cx, cy, rx, ry, random);
-  bloomWalls(game, cx, cy, rx, ry, 0.8, random, [cx - 14, floor - 1], [cx + 14, cy - 6]);
+  bloomWalls(game, cx, cy, rx, ry, 0.42, random, [cx - 13, floor - 1], [cx + 13, cy - 5]);
   for (let i = 0; i < 7; i += 1) {
     const x = cx - 9 + i * 3;
     const y = floor - 1 - Math.floor(random() * 3);
@@ -118,10 +119,14 @@ function stageCover(game) {
   game.world.set(cx + 14, floor - 3, GEM);
 
   // A ledge in the middle of the cavern, so the delver stands inside the Bloom ring.
-  for (let x = cx - 4; x <= cx + 3; x += 1) game.world.set(x, cy + 2, STONE);
-  bloomWalls(game, cx, cy + 2, 4, 2, 0.9, random, [cx - 6, cy + 2], [cx + 5, cy - 1]);
-  game.world.set(cx - 3, cy + 1, SPORE);
-  game.world.set(cx + 2, cy + 1, SPORE);
+  for (let x = cx - 5; x <= cx + 4; x += 1) game.world.set(x, cy + 2, STONE);
+  // A planted Spore mid-sprout: the ledge carries the twist itself, not just its walls.
+  game.world.set(cx - 4, cy + 1, SPORE);
+  for (let i = 0; i < 4; i += 1) {
+    plantBloom(game, cx + 2 + i, cy + 1, cx + 2, cy + 1);
+  }
+  plantBloom(game, cx + 3, cy, cx + 2, cy + 1);
+  plantBloom(game, cx + 4, cy, cx + 2, cy + 1);
   stand(game, cx - 1, cy + 2);
   game.light.value = 0.8;
   game.run.gems = 2;
@@ -132,7 +137,7 @@ function stageCover(game) {
 
 /** Digging deep: a tunnel toward a Heart-Gem, Blooms spreading along its walls. */
 function stagePlay(game) {
-  const random = createRandom(9182);
+  const random = createRandom(9182 + game.seed);
   const gems = game.world.gems.slice().sort((a, b) => a[1] - b[1]);
   const [gx, gy] = gems[0] ?? [60, 48];
   const foot = gy;
@@ -144,20 +149,20 @@ function stagePlay(game) {
     for (let y = foot - 3; y <= foot - 1; y += 1) world.set(x, y, AIR);
   }
   for (let x = gx - 11; x <= gx + 1; x += 1) {
-    if (world.get(x, foot) === AIR) world.set(x, foot, STONE);
+    if (world.get(x, foot) === AIR) world.set(x, foot, DEEPSTONE);
   }
-  // The gem, still guarded by Stone in the tunnel wall ahead.
+  // The gem, still guarded by Deepstone in the tunnel wall ahead.
   for (let dy = -1; dy <= 1; dy += 1) {
-    for (let dx = -1; dx <= 1; dx += 1) world.set(gx + dx, foot - 2 + dy, STONE);
+    for (let dx = -1; dx <= 1; dx += 1) world.set(gx + dx, foot - 2 + dy, DEEPSTONE);
   }
   world.set(gx, foot - 2, GEM);
 
-  bloomWalls(game, gx - 5, foot - 2, 8, 5, 0.74, random, [gx - 10, foot - 1], [gx - 2, foot - 4]);
+  bloomWalls(game, gx - 5, foot - 2, 8, 5, 0.52, random, [gx - 10, foot - 1], [gx - 2, foot - 4]);
   for (let i = 0; i < 3; i += 1) world.set(gx - 9 + i * 4, foot - 1, SPORE);
 
   // The tile being worked, at the tunnel face.
-  world.set(gx - 3, foot - 2, STONE);
-  game.mine = { tx: gx - 3, ty: foot - 2, t: 0.42 };
+  world.set(gx - 3, foot - 2, DEEPSTONE);
+  game.mine = { tx: gx - 3, ty: foot - 2, t: 0.78 };
   stand(game, gx - 6.5, foot);
   game.light.value = 0.62;
   game.run.gems = 2;
@@ -170,7 +175,7 @@ function stagePlay(game) {
 
 /** The win screen after the sixth Heart-Gem. */
 function stageWin(game) {
-  const random = createRandom(3377);
+  const random = createRandom(3377 + game.seed);
   const cx = 58;
   const cy = 52;
   const rx = 13;
