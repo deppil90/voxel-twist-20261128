@@ -1,11 +1,11 @@
 // Boot and the one loop: input is read once a frame, the run advances in fixed 1/60 s steps, and
-// the renderer paints what is there. Enter starts, R restarts, and ?shot=... stages a screenshot
-// scene instead of running the loop.
+// the renderer paints what is there. Enter starts, R restarts, H toggles the first-run field notes,
+// and ?shot=... stages a screenshot scene instead of running the loop.
 
 import { STEP, VIEW } from './config.js';
 import {
-  beginRun, createGame, MODE_LOSE, MODE_PLAY, MODE_TITLE, MODE_WIN, stepGame, tileUnderMouse,
-  updateTarget,
+  beginRun, createGame, currentHint, MODE_LOSE, MODE_PLAY, MODE_TITLE, MODE_WIN, stepGame,
+  tileUnderMouse, updateTarget,
 } from './game.js';
 import { createInput } from './input.js';
 import { createRenderer } from './render.js';
@@ -68,6 +68,16 @@ function runGame() {
 
     const slot = input.takeSlot();
     if (slot >= 0) game.selected = slot;
+
+    // H is the quiet way out of the onboarding notes; say where they went.
+    if (input.takeHintToggle() && game.run.mode === MODE_PLAY) {
+      game.hints.show = !game.hints.show;
+      const note = currentHint(game);
+      game.run.message = game.hints.show
+        ? (note ? 'Field notes on.' : 'All field notes done.')
+        : 'Field notes off. Press H to bring them back.';
+      game.run.messageUntil = game.clock + 2.6;
+    }
 
     let jump = false;
     let place = false;

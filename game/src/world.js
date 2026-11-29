@@ -5,7 +5,7 @@
 import {
   AIR, BLOOM, CRYSTAL, DEEPSTONE, GEM, GEMS, GROWTH, ROOT, SOIL, SPORE, STONE, WORLD,
 } from './config.js';
-import { chance, randInt } from './random.js';
+import { chance, pick, randInt } from './random.js';
 
 /** Create and generate a world from a seeded random function. */
 export function createWorld(random) {
@@ -117,8 +117,9 @@ function generate(world, random) {
     const cx = randInt(random, 6, width - 7);
     const cy = randInt(random, 34, height - 7);
     for (let n = 0; n < randInt(random, 2, 4); n += 1) {
-      const x = cx + randInt(random, -2, 2);
-      const y = cy + randInt(random, -1, 1);
+      const [ox, oy] = pick(random, [[-2, 0], [-1, 1], [0, -1], [1, 0], [2, 1]]);
+      const x = cx + ox;
+      const y = cy + oy;
       if (world.get(x, y) !== AIR) world.set(x, y, CRYSTAL);
     }
   }
@@ -130,12 +131,16 @@ function generate(world, random) {
     if (world.get(x, y) !== AIR && world.get(x, y) !== GEM) world.set(x, y, SPORE);
   }
 
-  // Heart-Gems: six, buried deep against the bottom, each walled in by Stone.
+  // Heart-Gems: six, from the first stone shelf down to the bottom, each walled in by Stone (or by
+  // Deepstone when it sits below the waterline of row 46). Spreading the depths means the first gem
+  // rewards an early dig and the last still asks for the bottom of the world.
   let guard = 0;
+  const gemBand = Math.floor((height - 6 - 38) / GEMS);
   while (world.gems.length < GEMS && guard < 4000) {
     guard += 1;
     const x = randInt(random, 8, width - 9);
-    const y = randInt(random, 42, height - 6);
+    const band = Math.min(GEMS - 1, world.gems.length);
+    const y = randInt(random, 38 + band * gemBand, 38 + (band + 1) * gemBand - 1);
     if (world.gems.some(([gx, gy]) => Math.abs(gx - x) < 12 && Math.abs(gy - y) < 7)) continue;
     for (let dy = -2; dy <= 2; dy += 1) {
       for (let dx = -2; dx <= 2; dx += 1) {
@@ -146,8 +151,10 @@ function generate(world, random) {
     world.gems.push([x, y]);
   }
 
-  // The way in: a pocket at the surface with a short drop into the first cave.
+  // The way in: a pocket at the surface with a short drop into the first cave, plus a scrap of
+  // loose Soil beside it so the first placement hint has something to work with.
   const spawnX = 16;
+  for (let x = spawnX + 4; x <= spawnX + 6; x += 1) world.set(x, surface + 1, AIR);
   carve(world, spawnX + 1, surface - 2, 3, 2);
   carve(world, spawnX + 1, surface + 2, 2, 2);
   carve(world, spawnX - 1, surface + 5, 2, 3);

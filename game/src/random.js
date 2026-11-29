@@ -23,6 +23,11 @@ export function chance(random, p) {
   return random() < p;
 }
 
+/** One element of a non-empty list, chosen with the same seeded source as everything else. */
+export function pick(random, list) {
+  return list[Math.min(list.length - 1, Math.floor(random() * list.length))];
+}
+
 /** A shuffled copy of a list (Fisher-Yates). */
 export function shuffled(random, list) {
   const out = list.slice();

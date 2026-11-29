@@ -1,6 +1,6 @@
 {
-  "1-cover.jpg": { "shot": "cover", "seed": 7, "shows": "The twist at work: a planted Spore's cyan Bloom cluster growing on the ledge beside the delver, magenta clusters on the cavern walls, a Heart-Gem in the wall, HUD and lantern" },
-  "2-title.jpg": { "shot": "start", "seed": 7, "shows": "Title screen over a Bloom-lit cavern, with the controls panel" },
-  "3-dig.jpg": { "shot": "play", "seed": 7, "shows": "Mining toward a walled-in Heart-Gem while Blooms spread along the tunnel, lantern at 62%" },
+  "1-cover.jpg": { "shot": "cover", "seed": 7, "shows": "The twist and the route at once: the delver on a lit ledge between a cyan cluster grown from a planted Spore and a magenta cluster across the way, a second chamber dropping below, a walled-in Heart-Gem on each side, the first field note, HUD and lantern" },
+  "2-title.jpg": { "shot": "start", "seed": 7, "shows": "Title screen over a Bloom-lit cavern, with the controls panel (including H for field notes) and the best run" },
+  "3-dig.jpg": { "shot": "play", "seed": 7, "shows": "Mining toward a walled-in Heart-Gem while Blooms spread along the tunnel, the harvest field note up top, lantern at 62%" },
   "4-win.jpg": { "shot": "end", "seed": 7, "shows": "Win screen after the sixth Heart-Gem, with the run's time, depth and best run" }
 }

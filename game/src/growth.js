@@ -1,7 +1,9 @@
 // The twist: living blocks. A planted Spore germinates into a Bloom after a few seconds, then the
 // Bloom eats its neighbours — Soil, Root, Stone, even Deepstone — and each eaten block becomes a
-// Bloom too. Every cluster stays within `spreadRadius` tiles of the Spore it grew from, and pruning
-// is just mining a Bloom, so a tunnel the growth seals can always be reopened.
+// Bloom too. Every cluster stays within `spreadRadius` tiles of the Spore it grew from and stops at
+// `clusterCap` living tiles, and pruning is just mining a Bloom, so a tunnel the growth seals can
+// always be reopened. The numbers are tuned so a planted Spore rewards patience without ever
+// swallowing a whole chamber.
 
 import { BLOOM, GROWTH, SPORE } from './config.js';
 import { chance, shuffled } from './random.js';
@@ -43,10 +45,20 @@ function germinate(growth, x, y) {
   });
 }
 
-/** Eat one neighbouring block, if any is edible and still inside the cluster's radius. */
+/** How many living tiles already belong to the cluster planted at `origin`. */
+function clusterSize(world, origin) {
+  let size = 0;
+  for (const [ox, oy] of world.origins.values()) {
+    if (ox === origin[0] && oy === origin[1]) size += 1;
+  }
+  return size;
+}
+
+/** Eat one neighbouring block, if any is edible, still inside the cluster's radius and under its cap. */
 function spread(growth, x, y) {
   const { world, random } = growth;
   const origin = world.origins.get(world.index(x, y)) ?? [x, y];
+  if (clusterSize(world, origin) >= GROWTH.clusterCap) return;
   if (!chance(random, GROWTH.spreadChance)) return;
   for (const [dx, dy] of shuffled(random, NEIGHBOURS)) {
     const nx = x + dx;

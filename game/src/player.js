@@ -12,7 +12,9 @@ export function createPlayer(x, y) {
     coyote: 0,
     facing: 1,
     walk: 0,
-    inv: { soil: 4, stone: 3, spore: 2 },
+    // A slightly wider first satchel: three Spores let a new delver see the twist twice before
+    // having to dig for more, and a fifth Soil makes the first block bridge a fair try.
+    inv: { soil: 5, stone: 3, spore: 3 },
     step: 0,
   };
 }

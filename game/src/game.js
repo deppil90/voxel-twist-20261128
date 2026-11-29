@@ -3,8 +3,8 @@
 // particle bursts. Rendering lives in render.js; rules for growing blocks in growth.js.
 
 import {
-  AIR, BEST_KEY, BLOOM, BLOCKS, CRYSTAL, DEEPSTONE, GEM, GEMS, GROWTH, HOTBAR, LIGHT, ROOT, SOIL,
-  SPORE, STONE, TILE, VIEW,
+  AIR, BEST_KEY, BLOOM, BLOCKS, CRYSTAL, DEEPSTONE, GEM, GEMS, GROWTH, HINTS, HOTBAR, LIGHT, ROOT,
+  SOIL, SPORE, STONE, TILE, VIEW,
 } from './config.js';
 import { chance, createRandom } from './random.js';
 import { createWorld, spawnPoint } from './world.js';
@@ -62,6 +62,8 @@ export function resetGame(game, seed) {
   }
   game.light = createLight();
   game.run = { mode: MODE_TITLE, time: 0, gems: 0, message: '', messageUntil: 0 };
+  // First-run field notes: the actions done once are remembered for the rest of this run.
+  game.hints = { show: true, done: {} };
   game.fx = [];
   game.mine = { tx: -1, ty: -1, t: 0 };
   game.selected = 0;
@@ -76,7 +78,20 @@ export function resetGame(game, seed) {
 export function beginRun(game, seed = game.seed + 1) {
   resetGame(game, seed);
   game.run.mode = MODE_PLAY;
-  announce(game, 'Plant a Spore (3), harvest the Blooms for light.', 5);
+  announce(game, 'Six Heart-Gems wait below. Mind the lantern.', 5);
+}
+
+/** The one field note still waiting to be earned, or null when every note is done or hidden. */
+export function currentHint(game) {
+  if (!game.hints.show) return null;
+  return HINTS.find((hint) => !game.hints.done[hint.done]) ?? null;
+}
+
+/** Retire the note for an action the delver just did; a soft chime marks the hand-off to the next. */
+function noteHint(game, action) {
+  if (game.hints.done[action]) return;
+  game.hints.done[action] = true;
+  if (currentHint(game)) game.sound?.('hint');
 }
 
 /** Tiles below the surface, the depth the HUD shows and the lantern's drain follows. */
@@ -164,6 +179,7 @@ export function updateTarget(game, mouse) {
 function breakTile(game, x, y, kind) {
   const world = game.world;
   const inv = game.player.inv;
+  noteHint(game, 'mined');
   world.set(x, y, AIR);
   forgetTile(game.growth, x, y);
   game.mine.tx = -1;
@@ -187,6 +203,7 @@ function breakTile(game, x, y, kind) {
   } else if (kind === BLOOM) {
     refillLight(game.light, LIGHT.bloomRefill);
     if (chance(game.rng, GROWTH.sporeFromBloom)) inv.spore += 1;
+    noteHint(game, 'harvested');
     announce(game, 'Bloom harvested: light restored.');
     game.sound?.('harvest');
   } else if (kind === CRYSTAL) {
@@ -195,6 +212,7 @@ function breakTile(game, x, y, kind) {
     game.sound?.('harvest');
   } else if (kind === GEM) {
     game.run.gems += 1;
+    noteHint(game, 'gem');
     game.sound?.('gem');
     if (game.run.gems >= GEMS) {
       game.run.mode = MODE_WIN;
@@ -220,7 +238,10 @@ export function placeSelected(game, tx, ty) {
   }
   if (!canPlace(game.player, game.world, tx, ty)) return false;
   game.world.set(tx, ty, kind);
-  if (kind === SPORE) addSpore(game.growth, tx, ty, GROWTH.germinateMin + game.rng() * 1.5);
+  if (kind === SPORE) {
+    addSpore(game.growth, tx, ty, GROWTH.germinateMin + game.rng() * 1.5);
+    noteHint(game, 'planted');
+  }
   game.player.inv[key] -= 1;
   spawnBurst(game, tx, ty, kind, 5);
   game.sound?.(kind === SPORE ? 'spore' : 'place');
@@ -242,6 +263,7 @@ export function stepGame(game, dt, ctl) {
   game.run.time += dt;
 
   updatePlayer(game.player, game.world, dt, { move: ctl.move ?? 0, jump: Boolean(ctl.jump) });
+  if (ctl.move) noteHint(game, 'moved');
   const depth = depthOf(game);
   const dark = updateLight(game.light, dt, depth);
   updateGrowth(game.growth, game.now);

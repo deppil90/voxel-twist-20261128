@@ -6,7 +6,7 @@
 import {
   AIR, CRYSTAL, DEEPSTONE, GEM, PLAYER, SOIL, SPORE, STONE, TILE, VIEW,
 } from './config.js';
-import { createRandom } from './random.js';
+import { createRandom, pick } from './random.js';
 import { MODE_PLAY, MODE_TITLE, MODE_WIN, plantBloom, resetGame, updateCamera } from './game.js';
 
 const BOARD = 20261128;
@@ -98,41 +98,76 @@ function stageTitle(game) {
   frameAt(game, cx, cy + 2);
 }
 
-/** The cover: a deep Bloom cavern in the lantern's warm circle, HUD up. */
+/**
+ * The cover: a deep Bloom cavern in the lantern's warm circle, with a second chamber dropping away
+ * below and a walled-in Heart-Gem on each side. The composition is layered — foreground ledge and
+ * delver, mid cavern of two Bloom colours, and a lit shaft down — so the still reads as a place with
+ * somewhere to go, not a flat cross-section.
+ */
 function stageCover(game) {
   const random = createRandom(4242 + game.seed);
-  const cx = 50;
-  const cy = 45;
-  const rx = 15;
+  const cx = 52;
+  const cy = 44;
+  const rx = 16;
   const ry = 7;
+  const world = game.world;
   const floor = carveCave(game, cx, cy, rx, ry, random);
-  bloomWalls(game, cx, cy, rx, ry, 0.42, random, [cx - 13, floor - 1], [cx + 13, cy - 5]);
-  for (let i = 0; i < 7; i += 1) {
-    const x = cx - 9 + i * 3;
-    const y = floor - 1 - Math.floor(random() * 3);
-    game.world.set(x, y, CRYSTAL);
+
+  // A lower chamber hangs off the left of the floor: depth in one frame.
+  const lowX = cx - 11;
+  const lowY = cy + 10;
+  const lowFloor = carveCave(game, lowX, lowY, 5, 3, random);
+  for (let x = cx - 13; x <= cx - 9; x += 1) {
+    for (let y = floor - 1; y <= floor + 1; y += 1) world.set(x, y, AIR);
   }
-  // A Heart-Gem still walled in at the far right: the reason to go on.
+
+  bloomWalls(game, cx, cy, rx, ry, 0.44, random, [cx - 14, floor - 1], [cx + 14, cy - 5]);
+  bloomWalls(game, lowX, lowY, 5, 3, 0.5, random, [lowX - 4, lowFloor - 1], [lowX + 4, lowY - 2]);
+
+  // Crystal seams catch the lantern along the floor and the near wall.
+  for (const [dx, dy] of [[-9, -1], [-6, -2], [-3, -1], [9, -1], [12, -2], [lowX - cx + 2, lowFloor - cy - 1]]) {
+    const x = cx + dx;
+    const y = cy + dy;
+    if (world.get(x, y) !== AIR) world.set(x, y, CRYSTAL);
+  }
+
+  // Two Heart-Gems still walled in — one across the cavern, one down in the lower chamber.
   for (let dy = -1; dy <= 1; dy += 1) {
-    for (let dx = -1; dx <= 1; dx += 1) game.world.set(cx + 14 + dx, floor - 3 + dy, STONE);
+    for (let dx = -1; dx <= 1; dx += 1) world.set(cx + 13 + dx, floor - 3 + dy, STONE);
   }
-  game.world.set(cx + 14, floor - 3, GEM);
+  world.set(cx + 13, floor - 3, GEM);
+  for (let dy = -1; dy <= 1; dy += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) world.set(lowX + 3 + dx, lowFloor - 2 + dy, DEEPSTONE);
+  }
+  world.set(lowX + 3, lowFloor - 2, GEM);
+
+  // A broken shelf hangs from the ceiling on the left, running its own small Bloom garden.
+  for (let x = cx - 12; x <= cx - 7; x += 1) world.set(x, cy - 3, STONE);
+  world.set(cx - 12, cy - 4, CRYSTAL);
+  world.set(cx - 7, cy - 4, CRYSTAL);
+  for (let i = 0; i < 3; i += 1) plantBloom(game, cx - 11 + i, cy - 4, cx - 9, cy - 4);
+  plantBloom(game, cx - 10, cy - 5, cx - 9, cy - 4);
 
   // A ledge in the middle of the cavern, so the delver stands inside the Bloom ring.
-  for (let x = cx - 5; x <= cx + 4; x += 1) game.world.set(x, cy + 2, STONE);
+  for (let x = cx - 6; x <= cx + 5; x += 1) world.set(x, cy + 2, STONE);
   // A planted Spore mid-sprout: the ledge carries the twist itself, not just its walls.
-  game.world.set(cx - 4, cy + 1, SPORE);
-  for (let i = 0; i < 4; i += 1) {
-    plantBloom(game, cx + 2 + i, cy + 1, cx + 2, cy + 1);
+  world.set(cx - 5, cy + 1, SPORE);
+  for (let i = 0; i < 5; i += 1) {
+    plantBloom(game, cx + 1 + i, cy + 1, cx + 1, cy + 1);
   }
-  plantBloom(game, cx + 3, cy, cx + 2, cy + 1);
-  plantBloom(game, cx + 4, cy, cx + 2, cy + 1);
-  stand(game, cx - 1, cy + 2);
-  game.light.value = 0.8;
+  plantBloom(game, cx + 2, cy, cx + 1, cy + 1);
+  plantBloom(game, cx + 3, cy, cx + 1, cy + 1);
+  // A second, magenta cluster on the far ledge, so both Bloom hues share the frame.
+  const farX = cx + 8;
+  for (let i = 0; i < 3; i += 1) plantBloom(game, farX + i, cy + 1, farX, cy + 1);
+  plantBloom(game, farX + 1, cy, farX, cy + 1);
+  stand(game, pick(random, [cx - 2, cx - 1]), cy + 2);
+  game.player.facing = 1;
+  game.light.value = 0.88;
   game.run.gems = 2;
-  game.run.time = 186;
+  game.run.time = 214;
   game.run.mode = MODE_PLAY;
-  frameAt(game, cx, cy + 1);
+  frameAt(game, cx, cy + 2);
 }
 
 /** Digging deep: a tunnel toward a Heart-Gem, Blooms spreading along its walls. */
@@ -168,6 +203,7 @@ function stagePlay(game) {
   game.run.gems = 2;
   game.run.time = 251;
   game.run.mode = MODE_PLAY;
+  game.hints.done = { moved: true, mined: true, planted: true };
   game.run.message = 'Bloom harvested: light restored.';
   game.run.messageUntil = 9999;
   snap(game);
@@ -188,5 +224,6 @@ function stageWin(game) {
   game.run.gems = 6;
   game.run.time = 337;
   game.run.mode = MODE_WIN;
+  game.hints.show = false;
   frameAt(game, cx, cy);
 }

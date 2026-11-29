@@ -1,5 +1,7 @@
 // The lantern: the only thing keeping the dark back. It drains while the delver is below, faster
 // the deeper they go, and harvested Blooms or mined Crystals top it up. At zero the dark wins.
+// The radius curve is tuned so half a bar still reaches a comfortable four tiles of tunnel ahead,
+// and only the last quarter closes in — losing should feel like a warning, not an ambush.
 
 import { LIGHT } from './config.js';
 
@@ -30,9 +32,9 @@ export function isLow(light) {
   return light.value <= LIGHT.warnAt;
 }
 
-/** How far the lantern reaches in tiles, easing off as it empties. */
+/** How far the lantern reaches in tiles, easing off as it empties (fuller at half a bar). */
 export function lanternRadius(light) {
-  return LIGHT.radiusMin + (LIGHT.radiusMax - LIGHT.radiusMin) * Math.sqrt(Math.max(0, light.value));
+  return LIGHT.radiusMin + (LIGHT.radiusMax - LIGHT.radiusMin) * Math.pow(Math.max(0, light.value), 0.55);
 }
 
 /** How strong the lantern's warm halo is: never fully dark while any light is left. */
@@ -40,8 +42,9 @@ export function lanternPower(light) {
   return 0.55 + light.value * 0.45;
 }
 
-/** How many seconds of light are left at this depth, for the HUD's hint. */
+/** How many seconds of light are left at this depth, for the HUD's hint; Infinity in the sun. */
 export function secondsLeft(light, depth) {
   const rate = drainAt(depth);
-  return rate > 0 ? light.value / rate : Infinity;
+  if (!(rate > 0)) return Infinity;
+  return Math.max(0, light.value / rate);
 }

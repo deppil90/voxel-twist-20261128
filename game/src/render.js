@@ -9,7 +9,7 @@ import {
   AIR, BLOCKS, BLOOM, BLOOM_COLORS, CRYSTAL, DEEPSTONE, GEM, GEMS, HOTBAR, PLAYER, ROOT, SOIL,
   SPORE, STONE, TILE, VIEW,
 } from './config.js';
-import { depthOf, formatTime, MODE_LOSE, MODE_PLAY, MODE_TITLE, MODE_WIN } from './game.js';
+import { currentHint, depthOf, formatTime, MODE_LOSE, MODE_PLAY, MODE_TITLE, MODE_WIN } from './game.js';
 import { isLow, lanternPower, lanternRadius, secondsLeft } from './light.js';
 
 const FONT = "'Segoe UI', system-ui, -apple-system, sans-serif";
@@ -164,6 +164,7 @@ function drawFrame(ctx, dctx, dark, game, mouse) {
   if (run.mode === MODE_TITLE) drawTitle(ctx, game);
   else {
     drawHud(ctx, game);
+    if (run.mode === MODE_PLAY) drawFieldNote(ctx, game);
     if (run.mode === MODE_WIN) drawEnd(ctx, game, true);
     if (run.mode === MODE_LOSE) drawEnd(ctx, game, false);
     if (run.mode === MODE_PLAY && isLow(game.light)) drawWarning(ctx, game);
@@ -813,6 +814,42 @@ function drawHud(ctx, game) {
   }
 }
 
+/** The one field note still to earn: a quiet pill at the top of a live run, H to dismiss. */
+function drawFieldNote(ctx, game) {
+  const hint = currentHint(game);
+  if (!hint) return;
+  ctx.font = `600 14px ${FONT}`;
+  const label = 'FIELD NOTE';
+  const labelW = 96;
+  const width = Math.min(760, ctx.measureText(hint.text).width + labelW + 78);
+  const x = (VIEW.width - width) / 2;
+  const y = 108;
+  panel(ctx, x, y, width, 38, 19, 0.64);
+
+  const pulse = 0.6 + 0.4 * Math.abs(Math.sin(game.clock * 2.2));
+  ctx.fillStyle = `rgba(111,232,216,${pulse})`;
+  ctx.beginPath();
+  ctx.arc(x + 20, y + 19, 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(120,240,222,0.9)';
+  ctx.font = `700 10px ${FONT}`;
+  ctx.letterSpacing = '2px';
+  ctx.fillText(label, x + 32, y + 20);
+  ctx.letterSpacing = '0px';
+
+  ctx.fillStyle = '#e4f6ff';
+  ctx.font = `500 14px ${FONT}`;
+  ctx.fillText(hint.text, x + labelW + 22, y + 20);
+
+  // A tiny H key badge, so the dismissal is discoverable without the title screen.
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(200,235,255,0.45)';
+  ctx.font = `600 11px ${FONT}`;
+  ctx.fillText('H', x + width - 16, y + 20);
+  ctx.textAlign = 'left';
+}
+
 /** A tiny block swatch for the hotbar, matching the in-world colours. */
 function drawBlockIcon(ctx, kind, cx, cy, size) {
   const colors = BLOCKS[kind];
@@ -879,7 +916,7 @@ function drawTitle(ctx, game) {
   ctx.textAlign = 'left';
   const lines = [
     ['#7ff0c8', 'Plant Spores,', 'harvest their Blooms for light, and prune the growth before it seals the deep.'],
-    ['#ffcf5c', 'A / D', 'walk   ·   W jump   ·   hold left click mine   ·   right click place   ·   1 2 3 blocks'],
+    ['#ffcf5c', 'A / D', 'walk   ·   W jump   ·   hold left click mine   ·   right click place   ·   1 2 3 blocks   ·   H notes'],
     ['#ff8fe0', 'Six Heart-Gems', 'wait at the bottom. Your lantern is already burning down.'],
   ];
   lines.forEach((line, index) => {

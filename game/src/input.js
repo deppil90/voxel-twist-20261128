@@ -1,6 +1,7 @@
 // Keyboard and mouse: A/D or arrows to walk, W/Space/Up to jump, hold left button to mine,
-// right button to place, 1-3 to choose a block, Enter/Space/R to start or restart. The canvas is
-// letterboxed by CSS, so pointer positions are converted back into view pixels here.
+// right button to place, 1-3 to choose a block, H to show or hide the field notes, and
+// Enter/Space/R to start or restart. The canvas is letterboxed by CSS, so pointer positions are
+// converted back into view pixels here.
 
 import { HOTBAR, VIEW } from './config.js';
 
@@ -12,6 +13,7 @@ export function createInput(canvas) {
   let confirmQueued = false;
   let restartQueued = false;
   let placeQueued = false;
+  let hintQueued = false;
   let slotQueued = -1;
 
   function toView(event) {
@@ -28,6 +30,7 @@ export function createInput(canvas) {
     if (event.code === 'Space' || event.code === 'ArrowUp' || event.code === 'KeyW') jumpQueued = true;
     if (event.code === 'Enter' || event.code === 'NumpadEnter') confirmQueued = true;
     if (event.code === 'KeyR') restartQueued = true;
+    if (event.code === 'KeyH') hintQueued = true;
     const digit = /^Digit([1-9])$/.exec(event.code);
     if (digit && Number(digit[1]) <= HOTBAR.length) slotQueued = Number(digit[1]) - 1;
   });
@@ -74,6 +77,11 @@ export function createInput(canvas) {
     takeRestart() {
       const pressed = restartQueued;
       restartQueued = false;
+      return pressed;
+    },
+    takeHintToggle() {
+      const pressed = hintQueued;
+      hintQueued = false;
       return pressed;
     },
     takeSlot() {
