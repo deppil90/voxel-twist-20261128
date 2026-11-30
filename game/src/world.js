@@ -1,178 +1,240 @@
-// The world: a seeded 96 x 64 tile grid of Soil, Stone, Deepstone and the living blocks, with
-// winding caves, Root veins, embedded Spores, Crystal pockets and six guarded Heart-Gems in the
-// deep. This file owns the grid and its generation; it never draws, moves or grows anything.
+// The world is one seeded slab of blocks: 96 tiles across, 64 down, the open sky ending at row
+// 12. Below the sky comes Soil, then Stone, then the Deepstone floor, and the generator folds
+// caves, Root seams, Crystal knots, buried Spores and six guarded Heart-Gems into those layers.
+// Nothing here draws, moves or grows: this file only builds the grid and says where the delver
+// begins.
 
 import {
   AIR, BLOOM, CRYSTAL, DEEPSTONE, GEM, GEMS, GROWTH, ROOT, SOIL, SPORE, STONE, WORLD,
 } from './config.js';
 import { chance, pick, randInt } from './random.js';
 
-/** Create and generate a world from a seeded random function. */
-export function createWorld(random) {
+/** Where the delver stands when a world is fresh: beside the entrance pocket, on the surface. */
+export function spawnPoint(world) {
+  return { x: 16.2, y: world.surface - 2.2 };
+}
+
+/** A cheap deterministic hash in [0, 1), used to roughen edges and vary the layers. */
+function grain(x, y) {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Build the grid and its accessors, empty. Generation fills it afterwards. */
+function blankWorld() {
   const { width, height, surface } = WORLD;
+  const cells = new Uint8Array(width * height);
+  const originOf = new Map();
+
   const world = {
     width,
     height,
     surface,
-    grid: new Uint8Array(width * height),
-    /** Where each Heart-Gem sits; the game marks them found as they are mined. */
+    grid: cells,
+    /** The tiles each Heart-Gem occupies, so the game can tell how many are still buried. */
     gems: [],
-    /** A Bloom's planting Spore, so a cluster keeps one colour and stops past `spreadRadius`. */
-    origins: new Map(),
+    /** Every Bloom's planting Spore: one colour per cluster, one radius to measure from. */
+    origins: originOf,
     index(x, y) {
       return y * width + x;
     },
     inBounds(x, y) {
       return x >= 0 && y >= 0 && x < width && y < height;
     },
+    // Above and beside the grid reads as sky; below it reads as the unbreakable floor, so a
+    // body never falls out of the world.
     get(x, y) {
       if (x < 0 || x >= width || y < 0) return AIR;
       if (y >= height) return DEEPSTONE;
-      return world.grid[y * width + x];
+      return cells[y * width + x];
     },
     set(x, y, kind) {
       if (!world.inBounds(x, y)) return;
-      world.grid[y * width + x] = kind;
-      if (kind !== BLOOM) world.origins.delete(world.index(x, y));
-      else if (!world.origins.has(world.index(x, y))) world.origins.set(world.index(x, y), [x, y]);
+      const key = y * width + x;
+      cells[key] = kind;
+      if (kind === BLOOM) {
+        if (!originOf.has(key)) originOf.set(key, [x, y]);
+      } else {
+        originOf.delete(key);
+      }
     },
-    /** Plant a Bloom that remembers the Spore it grew from. */
+    /** Write a Bloom that knows the Spore it descended from, for colour and spread limits. */
     setBloom(x, y, ox, oy) {
       if (!world.inBounds(x, y)) return;
-      world.grid[y * width + x] = BLOOM;
-      world.origins.set(world.index(x, y), [ox, oy]);
+      cells[y * width + x] = BLOOM;
+      originOf.set(y * width + x, [ox, oy]);
     },
-    /** The colour of a Bloom cluster: 0 cyan, 1 magenta, chosen by its origin tile. */
+    /** 0 for the living cyan cluster, 1 for the deep magenta one. */
     bloomColor(x, y) {
-      const origin = world.origins.get(world.index(x, y));
-      if (!origin) return ((x * 7 + y * 13) & 1);
+      const origin = originOf.get(y * width + x);
+      if (origin === undefined) return ((x * 7 + y * 13) & 1);
       return ((origin[0] * 73 + origin[1] * 191) >>> 3) & 1;
     },
   };
-  generate(world, random);
   return world;
 }
 
-/** A quick organic value noise, used to vary the layers. */
-function noise(x, y) {
-  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-
-/** Carve an ellipse of Air, with a little ragged edge so caves do not read as rectangles. */
-function carve(world, cx, cy, rx, ry) {
+/** Remove an elliptical pocket of blocks, its rim slightly ragged so caves look dug, not drawn. */
+function hollowOut(world, cx, cy, rx, ry) {
+  const spanX = Math.max(1, rx);
+  const spanY = Math.max(1, ry);
   for (let y = cy - ry; y <= cy + ry; y += 1) {
     for (let x = cx - rx; x <= cx + rx; x += 1) {
-      const dx = (x - cx) / Math.max(1, rx);
-      const dy = (y - cy) / Math.max(1, ry);
-      if (dx * dx + dy * dy <= 1 - noise(x, y) * 0.22) world.set(x, y, AIR);
+      const nx = (x - cx) / spanX;
+      const ny = (y - cy) / spanY;
+      if (nx * nx + ny * ny <= 1 - grain(x, y) * 0.22) world.set(x, y, AIR);
     }
   }
 }
 
-function generate(world, random) {
+/** Soil near the top, Stone in the middle, Deepstone at the bottom, with a wobbly seam. */
+function layStrata(world) {
   const { width, height, surface } = WORLD;
-
-  // Strata: open dark air above, Soil, then Stone, then Deepstone at the bottom.
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
+      const wobble = Math.round(grain(x, 3) * 2.4);
+      const soilFloor = surface + 12 + wobble;
+      const stoneFloor = 40 + wobble;
       let kind = DEEPSTONE;
-      const wobble = Math.round(noise(x, 3) * 2.4);
       if (y < surface) kind = AIR;
-      else if (y < surface + 12 + wobble) kind = SOIL;
-      else if (y < 40 + wobble) kind = STONE;
+      else if (y < soilFloor) kind = SOIL;
+      else if (y < stoneFloor) kind = STONE;
       world.set(x, y, kind);
     }
   }
+}
 
-  // A handful of winding caves, so there is somewhere to walk before the digging starts.
-  for (let i = 0; i < 7; i += 1) {
+/** Seven wandering tunnels through the topsoil and stone, dug one pocket at a time. */
+function digCaves(world, random) {
+  const { width, height, surface } = WORLD;
+  for (let tunnel = 0; tunnel < 7; tunnel += 1) {
     let x = randInt(random, 8, width - 9);
     let y = surface + randInt(random, 0, 6);
-    const steps = randInt(random, 26, 46);
-    for (let s = 0; s < steps; s += 1) {
-      carve(world, x, y, randInt(random, 1, 2), randInt(random, 1, 2));
+    const pockets = randInt(random, 26, 46);
+    for (let step = 0; step < pockets; step += 1) {
+      const spanX = randInt(random, 1, 2);
+      const spanY = randInt(random, 1, 2);
+      hollowOut(world, x, y, spanX, spanY);
       x += randInt(random, -2, 2);
-      y += chance(random, 0.62) ? randInt(random, 0, 2) : 0;
+      if (chance(random, 0.62)) y += randInt(random, 0, 2);
       x = Math.max(4, Math.min(width - 5, x));
       y = Math.max(surface + 1, Math.min(height - 6, y));
     }
   }
+}
 
-  // Root veins in the soil: a softer seam the player can dig through for building Soil.
-  for (let i = 0; i < 34; i += 1) {
+/** Root seams through the upper soil: soft, easy to mine, and a source of building Soil. */
+function traceRoots(world, random) {
+  const { width, surface } = WORLD;
+  for (let seam = 0; seam < 34; seam += 1) {
     let x = randInt(random, 2, width - 3);
     let y = surface + randInt(random, 1, 11);
-    const run = randInt(random, 2, 6);
-    for (let s = 0; s < run; s += 1) {
+    const length = randInt(random, 2, 6);
+    for (let step = 0; step < length; step += 1) {
       if (world.get(x, y) === SOIL) world.set(x, y, ROOT);
       x += chance(random, 0.5) ? 1 : -1;
-      y += chance(random, 0.4) ? 1 : 0;
+      if (chance(random, 0.4)) y += 1;
     }
   }
+}
 
-  // Crystal pockets: small blue glows in the deep that top up a little lantern light when mined.
-  for (let i = 0; i < 9; i += 1) {
+/** Small Crystal knots in the deep: each one mined tops the lantern up a little. */
+function seedCrystals(world, random) {
+  const { width, height } = WORLD;
+  const clusterOffsets = [[-2, 0], [-1, 1], [0, -1], [1, 0], [2, 1]];
+  for (let knot = 0; knot < 9; knot += 1) {
     const cx = randInt(random, 6, width - 7);
     const cy = randInt(random, 34, height - 7);
-    for (let n = 0; n < randInt(random, 2, 4); n += 1) {
-      const [ox, oy] = pick(random, [[-2, 0], [-1, 1], [0, -1], [1, 0], [2, 1]]);
-      const x = cx + ox;
-      const y = cy + oy;
+    // The bound is drawn again at every check, as it always has been: the shape of a knot and
+    // the seed stream both depend on it.
+    let shard = 0;
+    while (shard < randInt(random, 2, 4)) {
+      shard += 1;
+      const [dx, dy] = pick(random, clusterOffsets);
+      const x = cx + dx;
+      const y = cy + dy;
       if (world.get(x, y) !== AIR) world.set(x, y, CRYSTAL);
     }
   }
+}
 
-  // Sleeping Spores, buried in the stone: left alone they wake and bloom where they lie.
-  for (let i = 0; i < GROWTH.wildSpores; i += 1) {
+/** Sleeping Spores, buried where they lie: left alone, they wake and bloom on their own timer. */
+function burySpores(world, random) {
+  const { width, height } = WORLD;
+  for (let spore = 0; spore < GROWTH.wildSpores; spore += 1) {
     const x = randInt(random, 4, width - 5);
     const y = randInt(random, 26, height - 6);
-    if (world.get(x, y) !== AIR && world.get(x, y) !== GEM) world.set(x, y, SPORE);
+    const here = world.get(x, y);
+    if (here !== AIR && here !== GEM) world.set(x, y, SPORE);
   }
+}
 
-  // Heart-Gems: six, from the first stone shelf down to the bottom, each walled in by Stone (or by
-  // Deepstone when it sits below the waterline of row 46). Spreading the depths means the first gem
-  // rewards an early dig and the last still asks for the bottom of the world.
-  let guard = 0;
-  const gemBand = Math.floor((height - 6 - 38) / GEMS);
-  while (world.gems.length < GEMS && guard < 4000) {
-    guard += 1;
+/**
+ * Six Heart-Gems, one per band down the stone, each sealed inside a diamond of rock. Spreading
+ * them from the first shelf to the floor means an early dig already pays and the sixth still
+ * asks for the bottom of the world.
+ */
+function hideGems(world, random) {
+  const { width, height } = WORLD;
+  const bandHeight = Math.floor((height - 6 - 38) / GEMS);
+  let attempts = 0;
+  while (world.gems.length < GEMS && attempts < 4000) {
+    attempts += 1;
     const x = randInt(random, 8, width - 9);
     const band = Math.min(GEMS - 1, world.gems.length);
-    const y = randInt(random, 38 + band * gemBand, 38 + (band + 1) * gemBand - 1);
-    if (world.gems.some(([gx, gy]) => Math.abs(gx - x) < 12 && Math.abs(gy - y) < 7)) continue;
+    const bandTop = 38 + band * bandHeight;
+    const y = randInt(random, bandTop, bandTop + bandHeight - 1);
+    const crowded = world.gems.some(([gx, gy]) => Math.abs(gx - x) < 12 && Math.abs(gy - y) < 7);
+    if (crowded) continue;
+    const shell = y > 46 ? DEEPSTONE : STONE;
     for (let dy = -2; dy <= 2; dy += 1) {
       for (let dx = -2; dx <= 2; dx += 1) {
-        if (Math.abs(dx) + Math.abs(dy) <= 2) world.set(x + dx, y + dy, y > 46 ? DEEPSTONE : STONE);
+        if (Math.abs(dx) + Math.abs(dy) <= 2) world.set(x + dx, y + dy, shell);
       }
     }
     world.set(x, y, GEM);
     world.gems.push([x, y]);
   }
+}
 
-  // The way in: a pocket at the surface with a short drop into the first cave, plus a scrap of
-  // loose Soil beside it so the first placement hint has something to work with.
-  const spawnX = 16;
-  for (let x = spawnX + 4; x <= spawnX + 6; x += 1) world.set(x, surface + 1, AIR);
-  carve(world, spawnX + 1, surface - 2, 3, 2);
-  carve(world, spawnX + 1, surface + 2, 2, 2);
-  carve(world, spawnX - 1, surface + 5, 2, 3);
-  for (let x = spawnX - 1; x <= spawnX + 3; x += 1) world.set(x, surface + 9, SOIL);
+/** The way in: a surface pocket, a short drop, and loose Soil to try the first placement on. */
+function openEntrance(world) {
+  const { surface } = WORLD;
+  const mouth = 16;
+  for (let x = mouth + 4; x <= mouth + 6; x += 1) world.set(x, surface + 1, AIR);
+  hollowOut(world, mouth + 1, surface - 2, 3, 2);
+  hollowOut(world, mouth + 1, surface + 2, 2, 2);
+  hollowOut(world, mouth - 1, surface + 5, 2, 3);
+  for (let x = mouth - 1; x <= mouth + 3; x += 1) world.set(x, surface + 9, SOIL);
+}
 
-  // An old Bloom cluster clinging to the entrance: the first thing the lantern shows you.
-  const old = [spawnX - 3, spawnX + 5];
-  old.forEach((ox, i) => {
-    for (let d = 0; d < 3; d += 1) {
-      const x = ox + (i === 0 ? -d : d);
-      const y = surface + 1 + (d % 2);
-      if (world.get(x, y) !== AIR) world.setBloom(x, y, ox, surface + 1);
+/** An old Bloom cluster on the entrance wall, so the lantern has something to show at once. */
+function clingOldBlooms(world) {
+  const { surface } = WORLD;
+  const mouths = [13, 21];
+  mouths.forEach((originX, side) => {
+    for (let step = 0; step < 3; step += 1) {
+      const x = side === 0 ? originX - step : originX + step;
+      const y = surface + 1 + (step % 2);
+      if (world.get(x, y) !== AIR) world.setBloom(x, y, originX, surface + 1);
     }
-    if (world.get(ox, surface + 3) !== AIR) world.setBloom(ox, surface + 3, ox, surface + 1);
+    if (world.get(originX, surface + 3) !== AIR) {
+      world.setBloom(originX, surface + 3, originX, surface + 1);
+    }
   });
 }
 
-/** The tile the player starts on: standing on the surface, beside the entrance pocket. */
-export function spawnPoint(world) {
-  return { x: 16.2, y: world.surface - 2.2 };
+/** Build a world from a seeded random function: the same seed always yields the same grid. */
+export function createWorld(random) {
+  const world = blankWorld();
+  layStrata(world);
+  digCaves(world, random);
+  traceRoots(world, random);
+  seedCrystals(world, random);
+  burySpores(world, random);
+  hideGems(world, random);
+  openEntrance(world);
+  clingOldBlooms(world);
+  return world;
 }

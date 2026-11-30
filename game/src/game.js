@@ -1,6 +1,7 @@
-// The run itself: one world, one delver, one lantern. It owns the states (title, play, win,
-// lose), the clock, the HUD numbers, the mining and placing actions, the camera and the tiny
-// particle bursts. Rendering lives in render.js; rules for growing blocks in growth.js.
+// One run of Bloomdeep: a single world, a single delver and the lantern that has to last. This
+// module owns the four states (title, play, win, lose), the clock, the HUD numbers, mining and
+// placing, the camera and the little particle bursts. It draws nothing — render.js does that —
+// and it leaves the rules of living blocks to growth.js.
 
 import {
   AIR, BEST_KEY, BLOOM, BLOCKS, CRYSTAL, DEEPSTONE, GEM, GEMS, GROWTH, HINTS, HOTBAR, LIGHT, ROOT,
@@ -19,50 +20,58 @@ export const MODE_PLAY = 'play';
 export const MODE_WIN = 'win';
 export const MODE_LOSE = 'lose';
 
-const INVENTORY_KEY = { [SOIL]: 'soil', [STONE]: 'stone', [SPORE]: 'spore' };
-const BLOCK_LABEL = { [SOIL]: 'Soil', [STONE]: 'Stone', [SPORE]: 'Spore' };
+/** Which satchel slot a placeable block spends, and what the game calls it in a message. */
+const SATCHEL = { [SOIL]: 'soil', [STONE]: 'stone', [SPORE]: 'spore' };
+const LABEL = { [SOIL]: 'Soil', [STONE]: 'Stone', [SPORE]: 'Spore' };
 
-/** The best winning time saved on this machine, in seconds; 0 when there is none yet. */
-function loadBest() {
+/** The fastest win stored in this browser, in seconds, or 0 when nobody has won here yet. */
+function readBest() {
   try {
-    const saved = Number.parseFloat(window.localStorage.getItem(BEST_KEY) ?? '');
-    return Number.isFinite(saved) && saved > 0 ? saved : 0;
+    const seconds = Number.parseFloat(window.localStorage.getItem(BEST_KEY) ?? '');
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
   } catch {
     return 0;
   }
 }
 
-function saveBest(seconds) {
+function storeBest(seconds) {
   try {
     window.localStorage.setItem(BEST_KEY, String(Math.round(seconds)));
   } catch {
-    // A browser that blocks storage simply keeps no record.
+    // Storage can be blocked; then the record simply does not outlive the tab.
   }
 }
 
-/** Build a game around a seed. The title screen is the first state. */
+/** A game around a seed, sitting on the title screen. */
 export function createGame(seed) {
-  const game = { best: loadBest(), sound: null };
+  const game = { best: readBest(), sound: null };
   resetGame(game, seed);
   return game;
 }
 
-/** Rebuild world, delver and lantern from a seed: title, restart and the shot scenes all use it. */
+/**
+ * Rebuild the world, the delver and the lantern from a seed. Title, restart and every staged
+ * screenshot scene come through here, so a scene is always a fresh run.
+ */
 export function resetGame(game, seed) {
   game.seed = seed >>> 0;
   game.rng = createRandom(game.seed);
   game.world = createWorld(game.rng);
-  const spawn = spawnPoint(game.world);
-  game.player = createPlayer(spawn.x, spawn.y);
+
+  const home = spawnPoint(game.world);
+  game.player = createPlayer(home.x, home.y);
   game.growth = createGrowth(game.world, game.rng);
+
+  // Every wild Spore baked into the rock starts its own countdown now.
   for (let y = 0; y < game.world.height; y += 1) {
     for (let x = 0; x < game.world.width; x += 1) {
       if (game.world.get(x, y) === SPORE) addWildSpore(game.growth, x, y);
     }
   }
+
   game.light = createLight();
   game.run = { mode: MODE_TITLE, time: 0, gems: 0, message: '', messageUntil: 0 };
-  // First-run field notes: the actions done once are remembered for the rest of this run.
+  // Field notes: each action the delver performs retires its note for the rest of the run.
   game.hints = { show: true, done: {} };
   game.fx = [];
   game.mine = { tx: -1, ty: -1, t: 0 };
@@ -74,40 +83,41 @@ export function resetGame(game, seed) {
   updateCamera(game, 0, true);
 }
 
-/** Start a fresh descent from the title, win or lose screens. */
+/** Start a new descent from the title, win or lose screen. */
 export function beginRun(game, seed = game.seed + 1) {
   resetGame(game, seed);
   game.run.mode = MODE_PLAY;
-  announce(game, 'Six Heart-Gems wait below. Mind the lantern.', 5);
+  say(game, 'Six Heart-Gems wait below. Mind the lantern.', 5);
 }
 
-/** The one field note still waiting to be earned, or null when every note is done or hidden. */
+/** The field note still waiting to be earned, or null once they are all done or hidden. */
 export function currentHint(game) {
   if (!game.hints.show) return null;
   return HINTS.find((hint) => !game.hints.done[hint.done]) ?? null;
 }
 
-/** Retire the note for an action the delver just did; a soft chime marks the hand-off to the next. */
-function noteHint(game, action) {
+/** Cross off the note for an action just performed; a chime marks the hand-off to the next. */
+function earnHint(game, action) {
   if (game.hints.done[action]) return;
   game.hints.done[action] = true;
-  if (currentHint(game)) game.sound?.('hint');
+  if (currentHint(game) !== null) game.sound?.('hint');
 }
 
-/** Tiles below the surface, the depth the HUD shows and the lantern's drain follows. */
+/** Metres of depth below the surface, the number the HUD shows and the lantern drains by. */
 export function depthOf(game) {
   return Math.max(0, Math.floor(game.player.body.y + 0.9) - game.world.surface);
 }
 
-function announce(game, text, seconds = 2.4) {
+/** Put a line in the toast slot for a few seconds. */
+function say(game, text, seconds = 2.4) {
   game.run.message = text;
   game.run.messageUntil = game.clock + seconds;
 }
 
-/** A short-lived particle burst at a tile: mining debris, harvest sparks, bloom light. */
+/** A short burst of debris or sparks at a tile: mining chips, harvest motes, planting dust. */
 export function spawnBurst(game, tx, ty, kind, count = 7) {
   const block = BLOCKS[kind] ?? BLOCKS[SOIL];
-  const colors = [block.face, block.edge, '#ffffff'];
+  const palette = [block.face, block.edge, '#ffffff'];
   for (let i = 0; i < count; i += 1) {
     game.fx.push({
       x: tx + 0.2 + game.rng() * 0.6,
@@ -117,49 +127,50 @@ export function spawnBurst(game, tx, ty, kind, count = 7) {
       life: 0.35 + game.rng() * 0.45,
       maxLife: 0.8,
       size: 2 + game.rng() * 2.6,
-      color: colors[i % colors.length],
+      color: palette[i % palette.length],
     });
   }
 }
 
-function updateFx(game, dt) {
-  for (const p of game.fx) {
-    p.life -= dt;
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.vy += 9 * dt;
-    p.vx *= 0.98;
+/** Let the particles age, drift and fall, and keep only the ones still alive. */
+function ageParticles(game, dt) {
+  for (const mote of game.fx) {
+    mote.life -= dt;
+    mote.x += mote.vx * dt;
+    mote.y += mote.vy * dt;
+    mote.vy += 9 * dt;
+    mote.vx *= 0.98;
   }
-  game.fx = game.fx.filter((p) => p.life > 0);
-  if (game.fx.length > 240) game.fx = game.fx.slice(game.fx.length - 240);
+  game.fx = game.fx.filter((mote) => mote.life > 0);
+  if (game.fx.length > 240) game.fx = game.fx.slice(-240);
 }
 
-/** The camera eases toward the delver and never shows outside the world. */
+/** Ease the camera toward the delver, stopping at the world's edges; snap places it at once. */
 export function updateCamera(game, dt, snap = false) {
-  const c = playerCenter(game.player);
-  const targetX = c.x * TILE - VIEW.width / 2;
-  const targetY = c.y * TILE - VIEW.height / 2 + 34;
-  const maxX = Math.max(0, game.world.width * TILE - VIEW.width);
-  const maxY = Math.max(0, game.world.height * TILE - VIEW.height);
-  const aimX = Math.max(0, Math.min(maxX, targetX));
-  const aimY = Math.max(0, Math.min(maxY, targetY));
+  const focus = playerCenter(game.player);
+  const wantX = focus.x * TILE - VIEW.width / 2;
+  const wantY = focus.y * TILE - VIEW.height / 2 + 34;
+  const edgeX = Math.max(0, game.world.width * TILE - VIEW.width);
+  const edgeY = Math.max(0, game.world.height * TILE - VIEW.height);
+  const aimX = Math.max(0, Math.min(edgeX, wantX));
+  const aimY = Math.max(0, Math.min(edgeY, wantY));
   if (snap) {
     game.camera = { x: aimX, y: aimY };
     return;
   }
-  const ease = 1 - Math.exp(-9 * dt);
-  game.camera.x += (aimX - game.camera.x) * ease;
-  game.camera.y += (aimY - game.camera.y) * ease;
+  const follow = 1 - Math.exp(-9 * dt);
+  game.camera.x += (aimX - game.camera.x) * follow;
+  game.camera.y += (aimY - game.camera.y) * follow;
 }
 
-/** The world tile under a view-pixel point, for the crosshair and the mining target. */
+/** The world tile under a point in view pixels, for the crosshair and the mining target. */
 export function tileUnderMouse(game, mouse) {
-  const wx = (mouse.x + game.camera.x) / TILE;
-  const wy = (mouse.y + game.camera.y) / TILE;
-  return { x: Math.floor(wx), y: Math.floor(wy) };
+  const worldX = (mouse.x + game.camera.x) / TILE;
+  const worldY = (mouse.y + game.camera.y) / TILE;
+  return { x: Math.floor(worldX), y: Math.floor(worldY) };
 }
 
-/** Mark the hovered tile and what the action on it would do. */
+/** Note the hovered tile and whether the delver could act on it. */
 export function updateTarget(game, mouse) {
   if (!mouse) {
     game.target = null;
@@ -175,11 +186,11 @@ export function updateTarget(game, mouse) {
   };
 }
 
-/** Harvest a tile: drops, light refill, gems, particles. Called when a mining bar fills. */
-function breakTile(game, x, y, kind) {
-  const world = game.world;
-  const inv = game.player.inv;
-  noteHint(game, 'mined');
+/** Everything a broken block gives back: materials, light, gems and the sounds around it. */
+function collect(game, x, y, kind) {
+  const { world, player } = game;
+  const bag = player.inv;
+  earnHint(game, 'mined');
   world.set(x, y, AIR);
   forgetTile(game.growth, x, y);
   game.mine.tx = -1;
@@ -187,74 +198,84 @@ function breakTile(game, x, y, kind) {
   spawnBurst(game, x, y, kind, kind === GEM || kind === BLOOM ? 12 : 7);
 
   if (kind === SOIL || kind === ROOT) {
-    inv.soil += 1;
+    bag.soil += 1;
     game.sound?.('break');
     if (chance(game.rng, GROWTH.sporeFromSoil)) {
-      inv.spore += 1;
-      announce(game, 'A Spore was hiding in the soil.');
+      bag.spore += 1;
+      say(game, 'A Spore was hiding in the soil.');
     }
-  } else if (kind === STONE || kind === DEEPSTONE) {
-    inv.stone += 1;
+    return;
+  }
+  if (kind === STONE || kind === DEEPSTONE) {
+    bag.stone += 1;
     game.sound?.('break');
-  } else if (kind === SPORE) {
-    inv.spore += 1;
-    announce(game, 'Spore gathered. Plant it (3) to grow light.');
+    return;
+  }
+  if (kind === SPORE) {
+    bag.spore += 1;
+    say(game, 'Spore gathered. Plant it (3) to grow light.');
     game.sound?.('spore');
-  } else if (kind === BLOOM) {
+    return;
+  }
+  if (kind === BLOOM) {
     refillLight(game.light, LIGHT.bloomRefill);
-    if (chance(game.rng, GROWTH.sporeFromBloom)) inv.spore += 1;
-    noteHint(game, 'harvested');
-    announce(game, 'Bloom harvested: light restored.');
+    if (chance(game.rng, GROWTH.sporeFromBloom)) bag.spore += 1;
+    earnHint(game, 'harvested');
+    say(game, 'Bloom harvested: light restored.');
     game.sound?.('harvest');
-  } else if (kind === CRYSTAL) {
+    return;
+  }
+  if (kind === CRYSTAL) {
     refillLight(game.light, LIGHT.crystalRefill);
-    inv.stone += 1;
+    bag.stone += 1;
     game.sound?.('harvest');
-  } else if (kind === GEM) {
-    game.run.gems += 1;
-    noteHint(game, 'gem');
-    game.sound?.('gem');
-    if (game.run.gems >= GEMS) {
-      game.run.mode = MODE_WIN;
-      game.run.message = '';
-      game.sound?.('win');
-      if (!game.best || game.run.time < game.best) {
-        game.best = game.run.time;
-        saveBest(game.best);
-      }
-    } else {
-      announce(game, `Heart-Gem ${game.run.gems} of ${GEMS}.`);
-    }
+    return;
+  }
+  if (kind !== GEM) return;
+
+  game.run.gems += 1;
+  earnHint(game, 'gem');
+  game.sound?.('gem');
+  if (game.run.gems < GEMS) {
+    say(game, `Heart-Gem ${game.run.gems} of ${GEMS}.`);
+    return;
+  }
+  game.run.mode = MODE_WIN;
+  game.run.message = '';
+  game.sound?.('win');
+  if (!game.best || game.run.time < game.best) {
+    game.best = game.run.time;
+    storeBest(game.best);
   }
 }
 
-/** Place the selected block on an empty tile in reach, if the satchel has one. */
+/** Spend the selected block on an empty tile in reach, if the satchel has one. */
 export function placeSelected(game, tx, ty) {
   const kind = HOTBAR[game.selected];
-  const key = INVENTORY_KEY[kind];
-  if (game.player.inv[key] <= 0) {
-    announce(game, `No ${BLOCK_LABEL[kind]} left: mine some more.`);
+  const slot = SATCHEL[kind];
+  if (game.player.inv[slot] <= 0) {
+    say(game, `No ${LABEL[kind]} left: mine some more.`);
     return false;
   }
   if (!canPlace(game.player, game.world, tx, ty)) return false;
   game.world.set(tx, ty, kind);
   if (kind === SPORE) {
     addSpore(game.growth, tx, ty, GROWTH.germinateMin + game.rng() * 1.5);
-    noteHint(game, 'planted');
+    earnHint(game, 'planted');
   }
-  game.player.inv[key] -= 1;
+  game.player.inv[slot] -= 1;
   spawnBurst(game, tx, ty, kind, 5);
   game.sound?.(kind === SPORE ? 'spore' : 'place');
   return true;
 }
 
 /**
- * Advance one fixed step. `ctl` holds the frame's intent: move (-1..1), jump (fresh press),
- * mine (tile or null) and place (tile or null). Only the play state steps its rules.
+ * Advance the game by one fixed step. `ctl` carries the frame's intent: move (-1..1), jump (a
+ * fresh press), mine (tile or null) and place (tile or null). Only play steps the rules.
  */
 export function stepGame(game, dt, ctl) {
   game.clock += dt;
-  updateFx(game, dt);
+  ageParticles(game, dt);
   if (game.run.mode !== MODE_PLAY) {
     updateCamera(game, dt);
     return;
@@ -263,41 +284,47 @@ export function stepGame(game, dt, ctl) {
   game.run.time += dt;
 
   updatePlayer(game.player, game.world, dt, { move: ctl.move ?? 0, jump: Boolean(ctl.jump) });
-  if (ctl.move) noteHint(game, 'moved');
+  if (ctl.move) earnHint(game, 'moved');
+
   const depth = depthOf(game);
-  const dark = updateLight(game.light, dt, depth);
+  const swallowedByDark = updateLight(game.light, dt, depth);
   updateGrowth(game.growth, game.now);
 
-  const broke = updateMining(game.mine, game.player, game.world, dt, ctl.mine ?? null);
-  if (broke) breakTile(game, game.mine.tx, game.mine.ty, broke);
+  const broken = updateMining(game.mine, game.player, game.world, dt, ctl.mine ?? null);
+  if (broken) collect(game, game.mine.tx, game.mine.ty, broken);
 
   if (ctl.place) placeSelected(game, ctl.place.x, ctl.place.y);
   updateCamera(game, dt);
 
-  if (isLow(game.light) && !game.warned) {
-    game.warned = true;
-    announce(game, 'The lantern gutters: mine a Bloom to feed it.', 3.6);
-  } else if (!isLow(game.light)) {
+  if (isLow(game.light)) {
+    if (!game.warned) {
+      game.warned = true;
+      say(game, 'The lantern gutters: mine a Bloom to feed it.', 3.6);
+    }
+  } else {
     game.warned = false;
   }
 
-  if (dark && game.run.mode === MODE_PLAY) {
+  if (swallowedByDark) {
     game.run.mode = MODE_LOSE;
     game.run.message = '';
     game.sound?.('lose');
   }
 }
 
-/** Stage helper: plant one Bloom with a remembered origin (used by the screenshot scenes). */
+/** Stage helper: plant one Bloom with a remembered origin (the screenshot scenes use this). */
 export function plantBloom(game, x, y, ox, oy) {
   game.world.setBloom(x, y, ox, oy);
   game.growth.blooms.set(game.world.index(x, y), {
-    x, y, next: game.now + GROWTH.spreadEvery * (0.6 + game.rng() * 0.8),
+    x,
+    y,
+    next: game.now + GROWTH.spreadEvery * (0.6 + game.rng() * 0.8),
   });
 }
 
-/** Format the run clock as m:ss. */
+/** The run clock as m:ss. */
 export function formatTime(seconds) {
-  const s = Math.max(0, Math.floor(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const whole = Math.max(0, Math.floor(seconds));
+  const rest = String(whole % 60).padStart(2, '0');
+  return `${Math.floor(whole / 60)}:${rest}`;
 }
